@@ -6,12 +6,12 @@ codes are listed at the end of this page.
 
 ## Entry points
 
-| Import                                           | Provides                                                                                                                                       |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@vllnt/convex-idempotency`                      | `Idempotency` class; types `IdempotencyComponent`, `IdempotencyOptions`, `BeginResult`, `CompleteResult`, `KeyState`, `ResultParser`           |
-| `@vllnt/convex-idempotency/convex.config`        | The component definition to mount with `app.use(...)` (named `idempotency`)                                                                    |
-| `@vllnt/convex-idempotency/test`                 | `register` function: `register(t, name = "idempotency")` mounts the component in a `convex-test` instance built from the host app's own schema |
-| `@vllnt/convex-idempotency/_generated/component` | Type-only `ComponentApi` of the mounted component                                                                                              |
+| Import                                           | Provides                                                                                                                                                                |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@vllnt/convex-idempotency`                      | `Idempotency` class; types `IdempotencyComponent`, `IdempotencyOptions`, `BeginOptions`, `CompleteOptions`, `BeginResult`, `CompleteResult`, `KeyState`, `ResultParser` |
+| `@vllnt/convex-idempotency/convex.config`        | The component definition to mount with `app.use(...)` (named `idempotency`)                                                                                             |
+| `@vllnt/convex-idempotency/test`                 | `register` function: `register(t, name = "idempotency")` mounts the component in a `convex-test` instance built from the host app's own schema                          |
+| `@vllnt/convex-idempotency/_generated/component` | Type-only `ComponentApi` of the mounted component                                                                                                                       |
 
 `/convex.config.js` and `/_generated/component.js` are aliases of the same two
 entry points, and `@vllnt/convex-idempotency/package.json` exports the manifest
@@ -99,7 +99,7 @@ straight through, even with `exactOptionalPropertyTypes` on.
 
 ### `begin(ctx, key, opts?) → BeginResult`
 
-`opts`: `{ scope?: string; inflightTtlMs?: number }`.
+`opts` (type `BeginOptions`): `{ scope?: string; inflightTtlMs?: number }`.
 
 Claim `key` for an operation. The discriminated result is:
 
@@ -121,8 +121,11 @@ expired done key is therefore re-minted `fresh` — the grace window has elapsed
 and the ledger permits another attempt. Whether external work is safe to repeat
 is still the host/provider's responsibility.
 
-**`key` and `scope` must not be empty.** An empty string throws
-`ConvexError({ code: "INVALID_KEY" })` / `INVALID_SCOPE` before any write.
+**`key` and `scope` must be 1 to 256 characters.** An empty string throws
+`ConvexError({ code: "INVALID_KEY" })` / `INVALID_SCOPE` before any write, and
+so does a value longer than 256. The length is JavaScript `string.length`
+(UTF-16 code units), so most emoji count as 2. Shorten or hash long keys: a
+SHA-256 hex digest is 64 characters.
 
 **`inflightTtlMs` must be a positive finite number.** Passing `0`, a negative
 value, `NaN` or `Infinity` throws `ConvexError({ code: "INVALID_TTL" })`. A zero
@@ -130,7 +133,7 @@ or negative TTL would produce `expiresAt ≤ now`, immediately expiring the clai
 
 ### `complete(ctx, key, result?, opts?) → CompleteResult`
 
-`opts`:
+`opts` (type `CompleteOptions`):
 `{ scope?: string; claimId?: string; doneTtlMs?: number; upsertOnMissing?: boolean }`.
 
 Mark `key` `done`, recording `result` and extending the grace window
@@ -156,11 +159,14 @@ winner's recorded outcome must not be overwritten by a late attempt, even after
 the grace window has lapsed. The `expired` reason applies only to inflight keys
 whose lease lapsed before completion.
 
-**`key` and `scope` must not be empty** (same errors as `begin`). `get` does not
-check them: it looks up the `(scope, key)` pair as given. 0.1.0 and its canaries
-(the guard first shipped in `0.1.1-canary.1d25c30`) let `begin` and `complete`
-(with `upsertOnMissing`) store an empty key or scope, so `get` can still return
-such a row until `purge` deletes it; otherwise it returns `null`.
+**`key` and `scope` must be 1 to 256 characters** (same errors as `begin`).
+`get` does not check them: it looks up the `(scope, key)` pair as given. 0.1.0
+and its canaries (the empty-value guard first shipped in `0.1.1-canary.1d25c30`)
+let `begin` and `complete` (with `upsertOnMissing`) store an empty key or scope,
+and releases before 0.2.0 also stored keys and scopes longer than 256
+characters. `get` can still return such a row until `purge` deletes it;
+otherwise it returns `null`. `begin` and `complete` throw on those values, so
+such a row cannot be claimed or updated; it expires and `purge` deletes it.
 
 **`doneTtlMs` must be a positive finite number.** Passing `0`, a negative value,
 `NaN` or `Infinity` throws `ConvexError({ code: "INVALID_TTL" })`.
@@ -203,7 +209,9 @@ Invalid arguments throw a `ConvexError` whose `data.code` is one of:
 | Code             | Message                                          | Thrown by           | Cause                                                |
 | ---------------- | ------------------------------------------------ | ------------------- | ---------------------------------------------------- |
 | `INVALID_KEY`    | `key must not be empty`                          | `begin`, `complete` | `key` is the empty string                            |
+| `INVALID_KEY`    | `key must be at most 256 characters`             | `begin`, `complete` | `key.length` is over 256 (UTF-16 code units)         |
 | `INVALID_SCOPE`  | `scope must not be empty`                        | `begin`, `complete` | `scope` is the empty string                          |
+| `INVALID_SCOPE`  | `scope must be at most 256 characters`           | `begin`, `complete` | `scope.length` is over 256 (UTF-16 code units)       |
 | `INVALID_TTL`    | `inflightTtlMs must be a positive finite number` | `begin`             | `inflightTtlMs` is zero, negative, `NaN` or infinite |
 | `INVALID_TTL`    | `doneTtlMs must be a positive finite number`     | `complete`          | `doneTtlMs` is zero, negative, `NaN` or infinite     |
 | `INVALID_BATCH`  | `batch must be an integer between 1 and 500`     | `purge`             | `batch` is not an integer between 1 and 500          |

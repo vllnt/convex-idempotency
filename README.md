@@ -81,22 +81,24 @@ export default defineSchema({
 
 Full reference: [docs/API.md](./docs/API.md).
 
-| Export                                                                        | Kind                                               | What it does                                                                                                          |
-| ----------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [`Idempotency`](./docs/API.md#client)                                         | class (`@vllnt/convex-idempotency`)                | Client: `new Idempotency<TResult>(components.idempotency, options?)`                                                  |
-| [`begin`](./docs/API.md#beginctx-key-opts--beginresult)                       | method, `runMutation` ctx (mutation or action)     | Claim a key: `fresh` with a `claimId`, `inflight` with `retryAfterMs`, or `done` with the stored `result`             |
-| [`complete`](./docs/API.md#completectx-key-result-opts--completeresult)       | method, `runMutation` ctx (mutation or action)     | Record the result: `{ recorded: true }` or `{ recorded: false, reason }`                                              |
-| [`get`](./docs/API.md#getctx-key-scope---status-result-expiresat---null)      | method, `runQuery` ctx (query, mutation or action) | Read a key's `status`, `result` and `expiresAt`, or `null`                                                            |
-| [`purge`](./docs/API.md#purgectx-opts--number)                                | method, `runMutation` ctx (mutation or action)     | Delete expired keys in batches; returns the count removed in the first pass                                           |
-| [`IdempotencyOptions`](./docs/API.md#client)                                  | type                                               | Constructor options: `defaultScope`, `defaultInflightTtlMs`, `defaultDoneTtlMs`, `upsertOnMissing`, `resultValidator` |
-| [`BeginResult`](./docs/API.md#beginctx-key-opts--beginresult)                 | type                                               | Return type of `begin`                                                                                                |
-| [`CompleteResult`](./docs/API.md#completectx-key-result-opts--completeresult) | type                                               | Return type of `complete`                                                                                             |
-| [`KeyState`](./docs/API.md#getctx-key-scope---status-result-expiresat---null) | type                                               | Return type of `get` (when not `null`)                                                                                |
-| [`ResultParser`](./docs/API.md#client)                                        | type                                               | `(value: unknown) => TResult`, the shape of `resultValidator`                                                         |
-| [`IdempotencyComponent`](./docs/API.md#client)                                | type                                               | The function references the client needs (`components.idempotency`)                                                   |
-| [`convex.config` default](./docs/API.md#entry-points)                         | component (`/convex.config`)                       | The component definition for `app.use(...)`, mounted as `idempotency`                                                 |
-| [`register`](./docs/API.md#entry-points)                                      | function (`/test`)                                 | `register(t, name = "idempotency")` mounts the component in a `convex-test` instance                                  |
-| [`ComponentApi`](./docs/API.md#entry-points)                                  | type (`/_generated/component`)                     | Generated type of the mounted component's functions                                                                   |
+| Export                                                                         | Kind                                               | What it does                                                                                                          |
+| ------------------------------------------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [`Idempotency`](./docs/API.md#client)                                          | class (`@vllnt/convex-idempotency`)                | Client: `new Idempotency<TResult>(components.idempotency, options?)`                                                  |
+| [`begin`](./docs/API.md#beginctx-key-opts--beginresult)                        | method, `runMutation` ctx (mutation or action)     | Claim a key: `fresh` with a `claimId`, `inflight` with `retryAfterMs`, or `done` with the stored `result`             |
+| [`complete`](./docs/API.md#completectx-key-result-opts--completeresult)        | method, `runMutation` ctx (mutation or action)     | Record the result: `{ recorded: true }` or `{ recorded: false, reason }`                                              |
+| [`get`](./docs/API.md#getctx-key-scope---status-result-expiresat---null)       | method, `runQuery` ctx (query, mutation or action) | Read a key's `status`, `result` and `expiresAt`, or `null`                                                            |
+| [`purge`](./docs/API.md#purgectx-opts--number)                                 | method, `runMutation` ctx (mutation or action)     | Delete expired keys in batches; returns the count removed in the first pass                                           |
+| [`IdempotencyOptions`](./docs/API.md#client)                                   | type                                               | Constructor options: `defaultScope`, `defaultInflightTtlMs`, `defaultDoneTtlMs`, `upsertOnMissing`, `resultValidator` |
+| [`BeginResult`](./docs/API.md#beginctx-key-opts--beginresult)                  | type                                               | Return type of `begin`                                                                                                |
+| [`CompleteResult`](./docs/API.md#completectx-key-result-opts--completeresult)  | type                                               | Return type of `complete`                                                                                             |
+| [`KeyState`](./docs/API.md#getctx-key-scope---status-result-expiresat---null)  | type                                               | Return type of `get` (when not `null`)                                                                                |
+| [`ResultParser`](./docs/API.md#client)                                         | type                                               | `(value: unknown) => TResult`, the shape of `resultValidator`                                                         |
+| [`BeginOptions`](./docs/API.md#beginctx-key-opts--beginresult)                 | type                                               | Per-call `begin` options: `scope`, `inflightTtlMs`                                                                    |
+| [`CompleteOptions`](./docs/API.md#completectx-key-result-opts--completeresult) | type                                               | Per-call `complete` options: `scope`, `claimId`, `doneTtlMs`, `upsertOnMissing`                                       |
+| [`IdempotencyComponent`](./docs/API.md#client)                                 | type                                               | The function references the client needs (`components.idempotency`)                                                   |
+| [`convex.config` default](./docs/API.md#entry-points)                          | component (`/convex.config`)                       | The component definition for `app.use(...)`, mounted as `idempotency`                                                 |
+| [`register`](./docs/API.md#entry-points)                                       | function (`/test`)                                 | `register(t, name = "idempotency")` mounts the component in a `convex-test` instance                                  |
+| [`ComponentApi`](./docs/API.md#entry-points)                                   | type (`/_generated/component`)                     | Generated type of the mounted component's functions                                                                   |
 
 ## Common tasks
 
@@ -184,7 +186,9 @@ Invalid arguments throw a `ConvexError` whose `data.code` is one of these:
 | Error (`data.code`) | Message                                          | Cause                                                                         | Fix                                                     |
 | ------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `INVALID_KEY`       | `key must not be empty`                          | `begin` or `complete` got `key: ""`                                           | Pass a non-empty key, such as the request ID            |
+| `INVALID_KEY`       | `key must be at most 256 characters`             | `begin` or `complete` got a `key` longer than 256 (`string.length`)           | Shorten or hash it (a SHA-256 hex digest is 64 chars)   |
 | `INVALID_SCOPE`     | `scope must not be empty`                        | `begin` or `complete` got `scope: ""`, or `defaultScope` is `""`              | Pass a non-empty `scope` and a non-empty `defaultScope` |
+| `INVALID_SCOPE`     | `scope must be at most 256 characters`           | `begin` or `complete` got a `scope` longer than 256 (`string.length`)         | Use a shorter scope, such as a tenant ID                |
 | `INVALID_TTL`       | `inflightTtlMs must be a positive finite number` | `inflightTtlMs` or `defaultInflightTtlMs` is `0`, negative, `NaN` or infinite | Pass a positive number of milliseconds                  |
 | `INVALID_TTL`       | `doneTtlMs must be a positive finite number`     | `doneTtlMs` or `defaultDoneTtlMs` is `0`, negative, `NaN` or infinite         | Pass a positive number of milliseconds                  |
 | `INVALID_BATCH`     | `batch must be an integer between 1 and 500`     | `purge` got a `batch` outside 1 to 500, or not an integer                     | Pass an integer from 1 to 500, or omit it (default 200) |
@@ -202,9 +206,15 @@ Invalid arguments throw a `ConvexError` whose `data.code` is one of these:
   `done`. After the done grace ends, the work can run again.
 - `get` returns expired rows until `purge` deletes them or `begin` re-claims
   them. Compare `expiresAt` with the current time to know if a key is live.
-- `get` does not reject an empty `key` or `scope`; it looks the pair up like
-  any other. Only rows written by 0.1.0 and its canaries, which allowed empty
-  values, can match.
+- `key` and `scope` are at most 256 characters each, counted as JavaScript
+  `string.length` (UTF-16 code units), so most emoji count as 2. Hash longer
+  keys: a SHA-256 hex digest is 64 characters.
+- `get` does not reject an empty or over-long `key` or `scope`; it looks the
+  pair up like any other. Only older rows can match: 0.1.0 and its canaries
+  allowed an empty key or scope, and every version up to and including
+  `0.2.0-canary.ad984ba` allowed over-long ones. `begin` and `complete` throw
+  on them, so those rows cannot be claimed or updated; they expire and `purge`
+  deletes them.
 - `purge` trusts `before`. A future `before` also deletes live keys, so those
   operations can run again. Never take it from client input.
 - `complete` without `claimId` is accepted only for a key's first claim. After a

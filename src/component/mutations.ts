@@ -1,15 +1,27 @@
 import { ConvexError, v } from "convex/values";
 import { api } from "./_generated/api.js";
 import { mutation } from "./_generated/server.js";
-import { MAX_PURGE_BATCH } from "../shared.js";
+import { MAX_KEY_LENGTH, MAX_PURGE_BATCH } from "../shared.js";
 import { beginResult, completeResult, jsonValue } from "./validators.js";
 
 function validateKeyAndScope(key: string, scope: string): void {
   if (key === "") {
     throw new ConvexError({ code: "INVALID_KEY", message: "key must not be empty" });
   }
+  if (key.length > MAX_KEY_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_KEY",
+      message: `key must be at most ${MAX_KEY_LENGTH} characters`,
+    });
+  }
   if (scope === "") {
     throw new ConvexError({ code: "INVALID_SCOPE", message: "scope must not be empty" });
+  }
+  if (scope.length > MAX_KEY_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_SCOPE",
+      message: `scope must be at most ${MAX_KEY_LENGTH} characters`,
+    });
   }
 }
 
@@ -36,7 +48,10 @@ function validateBatch(batch: number): void {
  * window; outside it the operation may safely re-run.
  *
  * @throws `ConvexError({ code: "INVALID_KEY" | "INVALID_SCOPE" })` when `key` or
- *   `scope` is the empty string.
+ *   `scope` is the empty string or longer than 256 characters (`string.length`,
+ *   UTF-16 code units, so most emoji count as 2). A stored row whose key or scope
+ *   is longer (written before the limit) stays readable with `get` but cannot be
+ *   claimed or completed; it expires and `purge` deletes it.
  * @throws `ConvexError({ code: "INVALID_TTL" })` when `inflightTtlMs` is not a
  *   positive finite number (≤ 0 or non-finite would produce `expiresAt ≤ now`,
  *   immediately expiring the claim and breaking the dedup window).
@@ -124,7 +139,10 @@ export const begin = mutation({
  * the holder could complete; it does not apply to keys already marked done.
  *
  * @throws `ConvexError({ code: "INVALID_KEY" | "INVALID_SCOPE" })` when `key` or
- *   `scope` is the empty string.
+ *   `scope` is the empty string or longer than 256 characters (`string.length`,
+ *   UTF-16 code units, so most emoji count as 2). A stored row whose key or scope
+ *   is longer (written before the limit) stays readable with `get` but cannot be
+ *   claimed or completed; it expires and `purge` deletes it.
  * @throws `ConvexError({ code: "INVALID_TTL" })` when `doneTtlMs` is not a
  *   positive finite number (≤ 0 or non-finite would produce `expiresAt ≤ now`,
  *   immediately expiring the done grace window on creation).

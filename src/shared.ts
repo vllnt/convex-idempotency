@@ -22,3 +22,9 @@ export const DEFAULT_PURGE_BATCH = 200;
 
 /** Maximum rows deleted in one purge transaction. */
 export const MAX_PURGE_BATCH = 500;
+
+/**
+ * Maximum length of `key` and of `scope` accepted by `begin` and `complete`,
+ * counted as JavaScript `string.length` (UTF-16 code units).
+ */
+export const MAX_KEY_LENGTH = 256;

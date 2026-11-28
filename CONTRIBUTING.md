@@ -45,14 +45,18 @@ at least one adversarial test (auth-denied, invalid input, boundary).
 - Include tests for new behavior or bug fixes
 - Ensure all checks pass: `pnpm typecheck && pnpm lint && pnpm test:coverage && pnpm build`
 
+## Dependency updates
+
+Dependency updates are a manual pass, with no update bot, under the 7-day release-age gate in
+`pnpm-workspace.yaml` (`@vllnt/*` excluded); GitHub's own security alerts stay on.
+
 ## Releases
 
 Maintainers only. Every publish runs in `.github/workflows/publish.yml` with npm trusted
 publishing and provenance; nothing is published from a local machine.
 
-- Canary (`@canary`): every push to `main` that changes the package or its shipped docs
-  publishes one under the `canary` dist-tag only; `@latest` never moves. A manual run of the
-  workflow on `main` publishes one too.
+- Canary (`@canary`): every push to `main` publishes one under the `canary` dist-tag only;
+  `@latest` never moves. A manual run of the workflow on `main` publishes one too.
 - Stable (`@latest`): merge a PR that sets `package.json` `version` and adds a matching
   `## [X.Y.Z]` entry to `CHANGELOG.md`, then push the tag `vX.Y.Z` on that `main` commit.
 

@@ -90,13 +90,13 @@ interface RunMutationCtx {
 }
 
 /** Per-call overrides for `scope` and the inflight lease. */
-interface BeginOptions {
+export interface BeginOptions {
   scope?: string | undefined;
   inflightTtlMs?: number | undefined;
 }
 
 /** Per-call overrides for `scope`, the done grace window, and lost-claim upsert. */
-interface CompleteOptions {
+export interface CompleteOptions {
   scope?: string | undefined;
   /** Fencing token returned by the successful `begin` claim. */
   claimId?: string | undefined;
@@ -170,6 +170,10 @@ export class Idempotency<TResult = unknown> {
    * Claim `key`. `fresh` mints an inflight key (do the work, then `complete`);
    * `inflight` means a concurrent attempt holds it — back off `retryAfterMs`;
    * `done` returns the validated recorded `result` for a short-circuit replay.
+   *
+   * @throws `ConvexError({ code: "INVALID_KEY" | "INVALID_SCOPE" })` when `key` or
+   *   the scope is empty or longer than 256 characters (`string.length`, so most
+   *   emoji count as 2). Hash long keys: a SHA-256 hex digest is 64 characters.
    */
   async begin(
     ctx: RunMutationCtx,
@@ -196,6 +200,9 @@ export class Idempotency<TResult = unknown> {
    * `recorded: false` with a `reason` when the claim was lost (missing, expired,
    * superseded, or already done) so the host can react to dropped work.
    * `result` is validated against the host validator before it is stored.
+   *
+   * @throws `ConvexError({ code: "INVALID_KEY" | "INVALID_SCOPE" })` when `key` or
+   *   the scope is empty or longer than 256 characters, as for `begin`.
    */
   complete(
     ctx: RunMutationCtx,

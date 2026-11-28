@@ -155,7 +155,9 @@ test("register mounts the installed component", async () => {
 const CONSUMER = `
 import { Idempotency } from "${PACKAGE}";
 import type {
+  BeginOptions,
   BeginResult,
+  CompleteOptions,
   CompleteResult,
   IdempotencyComponent,
   IdempotencyOptions,
@@ -213,14 +215,15 @@ const idem = new Idempotency<Charge>(component, options);
 export const charge = mutationGeneric({
   args: { key: v.string() },
   handler: async (ctx, { key }): Promise<string> => {
-    const started: BeginResult<Charge> = await idem.begin(ctx, key);
+    const beginOptions: BeginOptions = { scope: undefined };
+    const started: BeginResult<Charge> = await idem.begin(ctx, key, beginOptions);
     if (started.state === "done") return started.result?.chargeId ?? "none";
     if (started.state === "inflight") return \`retry in \${started.retryAfterMs}\`;
     const recorded: CompleteResult = await idem.complete(
       ctx,
       key,
       { chargeId: "ch_1" },
-      { claimId: started.claimId, scope: undefined },
+      { claimId: started.claimId, scope: undefined } satisfies CompleteOptions,
     );
     return recorded.recorded ? "recorded" : recorded.reason;
   },

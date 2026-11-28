@@ -30,7 +30,7 @@ vllnt Component Standard (see the `oss-packages` hub `AGENTS.md`).
 
 ```
 src/
-├── shared.ts              # constants: component name, default scope, TTLs, batch size
+├── shared.ts              # constants: component name, default scope, TTLs, batch size, key length cap
 ├── test.ts                # convex-test register() helper
 ├── client/
 │   ├── index.ts           # Idempotency<TResult> class (consumer-facing API)
@@ -89,6 +89,9 @@ passes an opaque `key`. `scope` provides namespacing per tenant/operation-type; 
 
 - **Empty key/scope guard:** `begin` and `complete` reject an empty `key` (`INVALID_KEY`) or
   `scope` (`INVALID_SCOPE`) before any write. `get` stays permissive (reactive queries).
+- **Length cap:** `begin` and `complete` also reject a `key` or `scope` whose `string.length`
+  (UTF-16 code units) is over `MAX_KEY_LENGTH` (256, `src/shared.ts`). Older, longer rows stay
+  readable with `get`, cannot be claimed or completed, and are purged once expired.
 
 - **INVALID_TTL guard:** `inflightTtlMs` and `doneTtlMs` must be positive finite numbers. Passing
   `0`, a negative, or `Infinity` throws `ConvexError({ code: "INVALID_TTL" })` before any write.

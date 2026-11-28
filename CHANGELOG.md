@@ -13,20 +13,28 @@ All notable changes to this project are documented here. The format is based on
   README is rewritten for coding agents (when to use, every export, errors and fixes, limits,
   compatibility), and `docs/API.md` documents the entry points, client options, error codes and
   the built-in `idempotency:prune` cron (every 24 h, `batch` 200).
+- `BeginOptions` and `CompleteOptions`, the per-call option types of `begin` and `complete`, are
+  exported from the main entry. Their shape is unchanged.
 
 ### Changed
 
-- `begin` and `complete` throw `ConvexError({ code: "INVALID_KEY" })` ("key must not be empty")
-  for an empty `key`. In 0.1.0 and its canaries, all calls with an empty key in the same scope
-  shared one row, so unrelated requests replayed each other's result. The key and scope are
-  checked before the TTL, so a call with both an empty key and a bad TTL now throws `INVALID_KEY`.
-  What to do: pass a non-empty key, such as the request ID.
-- `begin` and `complete` throw `ConvexError({ code: "INVALID_SCOPE" })` ("scope must not be
-  empty") for an empty `scope`, including from a client built with `defaultScope: ""`. An empty
-  scope did not collide in 0.1.0 and its canaries. What to do: pass a non-empty `scope` and
-  `defaultScope`. Keys stored under the empty scope are not found under the new one, so a retry
+- **Breaking:** `begin` and `complete` throw `ConvexError({ code: "INVALID_KEY" })` ("key must
+  not be empty") for an empty `key`. In 0.1.0 and its canaries, all calls with an empty key in the
+  same scope shared one row, so unrelated requests replayed each other's result. The key and scope
+  are checked before the TTL, so a call with both an empty key and a bad TTL now throws
+  `INVALID_KEY`. What to do: pass a non-empty key, such as the request ID.
+- **Breaking:** `begin` and `complete` throw `ConvexError({ code: "INVALID_SCOPE" })` ("scope
+  must not be empty") for an empty `scope`, including from a client built with `defaultScope: ""`.
+  An empty scope did not collide in 0.1.0 and its canaries. What to do: pass a non-empty `scope`
+  and `defaultScope`. Keys stored under the empty scope are not found under the new one, so a retry
   within their old TTL can run the work again (they stay readable with `get` until `purge`
   deletes them after they expire). `get` still accepts an empty key or scope.
+- **Breaking:** `begin` and `complete` throw `INVALID_KEY` ("key must be at most 256
+  characters") or `INVALID_SCOPE` ("scope must be at most 256 characters") when the JavaScript
+  `string.length` of `key` or `scope` (UTF-16 code units; most emoji count as 2) is over 256.
+  Older rows with longer values stay readable with `get` but cannot be claimed or updated; they
+  expire and `purge` deletes them. What to do: shorten or hash long keys (a SHA-256 hex digest is
+  64 characters).
 - `begin` (on `done`) and `get` leave the `result` key out when no result is stored, instead of
   setting it to `undefined`. The value read is the same. What to do: check
   `r.result !== undefined`, not `"result" in r`.
@@ -38,13 +46,13 @@ All notable changes to this project are documented here. The format is based on
   `convex-test` versions need `convex@^1.46.0`.
 - Releases publish only from `.github/workflows/publish.yml` with npm trusted publishing and
   provenance: stable `@latest` from a `vX.Y.Z` tag on `main`, and a canary under the `canary`
-  dist-tag on pushes to `main` that change the package, its lockfile, its shipped docs or the
-  publish workflow, and on manual runs from `main`. The local `release`, `alpha` and
-  `prepublishOnly` scripts were removed.
+  dist-tag on every push to `main` and on manual runs from `main`. The local `release`, `alpha`
+  and `prepublishOnly` scripts were removed.
 - The package description no longer says "exactly-once", `homepage` points to
   `https://oss.vllnt.com/packages/convex-idempotency`, and there are more keywords.
-- Internal: pnpm 10, dev-dependency upgrades, more tests and new CI package checks; no runtime
-  change.
+- Internal: pnpm 10 set up through Corepack, dev-dependency upgrades, more tests and new CI package
+  checks; no update bot (dependency updates are a manual pass under the 7-day release-age gate); no
+  runtime change.
 
 ### Fixed
 

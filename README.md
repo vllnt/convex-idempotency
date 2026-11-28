@@ -2,6 +2,8 @@
 
 Convex component that records idempotency keys so a retried mutation, webhook or job replays its stored result instead of running twice.
 
+![Idempotency Keys — @vllnt/convex-idempotency](https://raw.githubusercontent.com/vllnt/convex-idempotency/main/.github/assets/thumbnail.png)
+
 ## For coding agents
 
 Docs for the installed version ship in the package: `docs/API.md`, `README.md`, `CHANGELOG.md`, `llms.txt` and typed `src/` under `node_modules/@vllnt/convex-idempotency/`. Read them before writing code.

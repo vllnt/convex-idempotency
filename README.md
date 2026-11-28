@@ -210,10 +210,11 @@ Invalid arguments throw a `ConvexError` whose `data.code` is one of these:
   `string.length` (UTF-16 code units), so most emoji count as 2. Hash longer
   keys: a SHA-256 hex digest is 64 characters.
 - `get` does not reject an empty or over-long `key` or `scope`; it looks the
-  pair up like any other. Only rows written by releases and canaries before
-  0.2.0, which allowed such values, can match. `begin` and `complete` throw on them, so
-  those rows cannot be claimed or updated; they expire and `purge` deletes
-  them.
+  pair up like any other. Only older rows can match: 0.1.0 and its canaries
+  allowed an empty key or scope, and every version up to and including
+  `0.2.0-canary.ad984ba` allowed over-long ones. `begin` and `complete` throw
+  on them, so those rows cannot be claimed or updated; they expire and `purge`
+  deletes them.
 - `purge` trusts `before`. A future `before` also deletes live keys, so those
   operations can run again. Never take it from client input.
 - `complete` without `claimId` is accepted only for a key's first claim. After a

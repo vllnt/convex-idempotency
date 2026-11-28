@@ -34,8 +34,8 @@ All notable changes to this project are documented here. The format is based on
   `string.length` of `key` or `scope` (UTF-16 code units; most emoji count as 2) is over 256.
   Older rows with longer values stay readable with `get` but cannot be claimed or updated; they
   expire and `purge` deletes them. What to do: shorten or hash long keys (a SHA-256 hex digest is
-  64 characters). A hashed key does not find the row stored under the old long key, so a retry
-  within its old TTL can run the work again.
+  64 characters). A shortened or hashed key or scope does not find the row stored under the old
+  value, so a retry within its old TTL can run the work again.
 - `begin` (on `done`) and `get` leave the `result` key out when no result is stored, instead of
   setting it to `undefined`. The value read is the same. What to do: check
   `r.result !== undefined`, not `"result" in r`.

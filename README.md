@@ -1,5 +1,7 @@
 # @vllnt/convex-idempotency
 
+![Idempotency Keys — @vllnt/convex-idempotency](https://raw.githubusercontent.com/vllnt/convex-idempotency/main/.github/assets/thumbnail.png)
+
 Convex component that records idempotency keys so a retried mutation, webhook or job replays its stored result instead of running twice.
 
 ## For coding agents

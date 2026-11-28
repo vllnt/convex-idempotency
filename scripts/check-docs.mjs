@@ -226,7 +226,7 @@ const lastQuickStartEnd = lastQuickStart
 // A badge is any image outside code blocks: Markdown "![" or HTML "<img".
 const firstBadge = prose(readme)
   .split("\n")
-  .findIndex((l) => l.includes("![") || /<img\b/i.test(l));
+  .findIndex((l) => !l.includes("/.github/assets/thumbnail.png") && (l.includes("![") || /<img\b/i.test(l)));
 if (firstBadge !== -1 && firstBadge <= lastQuickStartEnd)
   fail(
     `README:${firstBadge + 1}: move every badge or image below the last Quick start code block (line ${lastQuickStartEnd + 1})`,

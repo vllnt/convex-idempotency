@@ -98,7 +98,11 @@ export interface BeginOptions {
 /** Per-call overrides for `scope`, the done grace window, and lost-claim upsert. */
 export interface CompleteOptions {
   scope?: string | undefined;
-  /** Fencing token returned by the successful `begin` claim. */
+  /**
+   * Fencing token returned by the successful `begin` claim. Pass it: without it,
+   * a stale worker is fenced only while the key's row survives, and `purge`
+   * deleting an expired row lets its `complete` through again.
+   */
   claimId?: string | undefined;
   doneTtlMs?: number | undefined;
   upsertOnMissing?: boolean | undefined;

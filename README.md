@@ -219,8 +219,12 @@ Invalid arguments throw a `ConvexError` whose `data.code` is one of these:
   deletes them.
 - `purge` trusts `before`. A future `before` also deletes live keys, so those
   operations can run again. Never take it from client input.
-- `complete` without `claimId` is accepted only for a key's first claim. After a
-  re-claim it returns `superseded`. Always pass the `claimId` from `begin`.
+- `complete` without `claimId` is accepted only for a key's first claim. After
+  `begin` re-claims an expired row it returns `superseded`. But once `purge`
+  (or the daily cron) deletes an expired row, the next `begin` starts a new row
+  at its first claim, so a stalled worker's `complete` without `claimId` is
+  accepted and overwrites the new worker's claim. Always pass the `claimId` from
+  `begin`: then a stale worker gets `superseded` even after a purge.
 - Time comes from the server clock. No function takes a caller's `now`.
 - The component does no auth. Check the caller before calling the client.
 - `result` must be a Convex value. It is stored in the key's row, so it counts

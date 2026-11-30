@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format is based on
   a re-claim: once `purge` deletes an expired row, the next `begin` starts a new row at its first
   claim, so a stalled worker's `complete` without `claimId` is accepted. Pass the `claimId` from
   `begin`; with it a stale worker gets `superseded` even after a purge.
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are
+  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails
+  red on an invalid private-pattern secret line.
 
 ## [0.2.0] - 2026-11-28
 

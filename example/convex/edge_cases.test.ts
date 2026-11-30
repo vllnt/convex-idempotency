@@ -368,6 +368,32 @@ describe("purge details", () => {
   });
 });
 
+describe("claim fencing after purge", () => {
+  test("purge resets the claim: a stale complete is fenced by its claimId, not without one", async () => {
+    const t = setup();
+    const idem = new Idempotency<{ by: string }>(components.idempotency);
+    const a = await t.run((ctx) => idem.begin(ctx, "job", { inflightTtlMs: 1_000 }));
+    if (a.state !== "fresh") throw new Error("expected fresh");
+    vi.setSystemTime(5_000);
+    expect(await t.run((ctx) => idem.purge(ctx))).toBe(1);
+    const b = await t.run((ctx) => idem.begin(ctx, "job", { inflightTtlMs: 60_000 }));
+    if (b.state !== "fresh") throw new Error("expected fresh");
+    // With its claimId, the stale worker is superseded and the new claim survives.
+    expect(
+      await t.run((ctx) => idem.complete(ctx, "job", { by: "A" }, { claimId: a.claimId })),
+    ).toStrictEqual({ recorded: false, reason: "superseded" });
+    expect(await t.run((ctx) => idem.get(ctx, "job"))).toMatchObject({ status: "inflight" });
+    // Without a claimId the purged row's history is gone: the new row is a first
+    // claim again, so the stale complete is accepted (documented in README).
+    expect(await t.run((ctx) => idem.complete(ctx, "job", { by: "A" }))).toStrictEqual({
+      recorded: true,
+    });
+    expect(
+      await t.run((ctx) => idem.complete(ctx, "job", { by: "B" }, { claimId: b.claimId })),
+    ).toStrictEqual({ recorded: false, reason: "already_done" });
+  });
+});
+
 describe("register with a custom mount name", () => {
   test('register(t, "second") mounts a separate ledger a client can use', async () => {
     const t = convexTest(schema, modules);

@@ -150,8 +150,12 @@ When `upsertOnMissing` is set, a `missing`/`expired` key is written as `done`
 anyway — recording finished work rather than dropping it (returns
 `{ recorded: true }`). A `superseded` claim is never upserted or allowed to
 overwrite the current lease. For migration compatibility, an omitted claim ID is
-accepted only for the first claim generation; after any re-mint it fails closed
-as `superseded`.
+accepted only for the first claim generation; after `begin` re-mints an expired
+row it fails closed as `superseded`. `purge` deletes expired rows, and the next
+`begin` inserts a new row at the first generation, so after a purge an omitted
+claim ID is accepted again, including from a worker whose claim had expired
+before the purge. Pass `claimId` to stay fenced: a stale claim ID returns
+`superseded` whether or not the row was purged.
 
 **Expiry check order:** `complete` checks the done-state **before** expiry. An
 expired done key therefore returns `already_done`, not `expired` — a prior

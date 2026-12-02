@@ -4,7 +4,17 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.1] - 2026-11-30
+## [0.3.0] - 2026-11-30
+
+### Added
+
+- Client option `requireClaimId` (default `false`, recommended). With it on, a `complete` without
+  `claimId` on a key with a live claim returns `superseded` and writes nothing, so a stalled worker
+  can no longer overwrite a new worker's claim after `purge` deleted the expired row. Missing,
+  done and lapsed keys give the same results as before. Off, nothing changes. With it on, a worker
+  that holds the live claim but omits `claimId` also gets `superseded`, so turn it on only after
+  every `complete` passes the `claimId` from `begin`. The component's `complete` mutation takes it
+  as a new optional argument; no schema change.
 
 ### Changed
 

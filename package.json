@@ -1,6 +1,6 @@
 {
   "name": "@vllnt/convex-idempotency",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Convex component that records idempotency keys so a retried mutation, webhook or job replays its stored result instead of running twice.",
   "license": "MIT",
   "type": "module",

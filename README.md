@@ -90,7 +90,7 @@ Full reference: [docs/API.md](./docs/API.md).
 | [`complete`](./docs/API.md#completectx-key-result-opts--completeresult)        | method, `runMutation` ctx (mutation or action)     | Record the result: `{ recorded: true }` or `{ recorded: false, reason }`                                              |
 | [`get`](./docs/API.md#getctx-key-scope---status-result-expiresat---null)       | method, `runQuery` ctx (query, mutation or action) | Read a key's `status`, `result` and `expiresAt`, or `null`                                                            |
 | [`purge`](./docs/API.md#purgectx-opts--number)                                 | method, `runMutation` ctx (mutation or action)     | Delete expired keys in batches; returns the count removed in the first pass                                           |
-| [`IdempotencyOptions`](./docs/API.md#client)                                   | type                                               | Constructor options: `defaultScope`, `defaultInflightTtlMs`, `defaultDoneTtlMs`, `upsertOnMissing`, `resultValidator` |
+| [`IdempotencyOptions`](./docs/API.md#client)                                   | type                                               | Constructor options: `defaultScope`, `defaultInflightTtlMs`, `defaultDoneTtlMs`, `upsertOnMissing`, `requireClaimId`, `resultValidator` |
 | [`BeginResult`](./docs/API.md#beginctx-key-opts--beginresult)                  | type                                               | Return type of `begin`                                                                                                |
 | [`CompleteResult`](./docs/API.md#completectx-key-result-opts--completeresult)  | type                                               | Return type of `complete`                                                                                             |
 | [`KeyState`](./docs/API.md#getctx-key-scope---status-result-expiresat---null)  | type                                               | Return type of `get` (when not `null`)                                                                                |
@@ -173,7 +173,25 @@ the claim was lost:
 | `missing`      | No row for this key (never claimed, or purged)           | Set `upsertOnMissing: true` to record the result anyway |
 | `expired`      | The inflight lease ran out before `complete`             | Raise `inflightTtlMs`, or set `upsertOnMissing: true`   |
 | `superseded`   | A newer `begin` re-claimed the key after the lease ended | Do not overwrite; the newer attempt owns the key        |
+| `superseded`   | With `requireClaimId: true`: `complete` got no `claimId` while the key holds a live claim (it may be your own) | Pass the `claimId` from `begin`; without it the result is not recorded |
 | `already_done` | Another attempt already recorded a result                | Read it with `get`                                      |
+
+**Fence stale workers (recommended).** Pass the `claimId` from `begin` to every
+`complete`, then construct the client with `requireClaimId: true`. A `complete`
+without `claimId` on a live claim then returns `superseded` instead of
+overwriting it, even after `purge` deleted an expired row and another worker
+re-claimed the key. The option is off by default so existing callers keep their
+results; turn it on once every `complete` passes the `claimId`.
+
+```ts
+// convex/fenced.ts
+import { Idempotency } from "@vllnt/convex-idempotency";
+import { components } from "./_generated/api";
+
+export const fencedIdem = new Idempotency(components.idempotency, {
+  requireClaimId: true,
+});
+```
 
 **Purge on your own schedule.** A built-in daily cron deletes expired keys. To
 sweep more often, call `idem.purge(ctx)` from your own cron.
@@ -224,7 +242,9 @@ Invalid arguments throw a `ConvexError` whose `data.code` is one of these:
   (or the daily cron) deletes an expired row, the next `begin` starts a new row
   at its first claim, so a stalled worker's `complete` without `claimId` is
   accepted and overwrites the new worker's claim. Always pass the `claimId` from
-  `begin`: then a stale worker gets `superseded` even after a purge.
+  `begin`: then a stale worker gets `superseded` even after a purge. To also
+  fence a worker that omits it, set `requireClaimId: true` (see
+  [Common tasks](#common-tasks)).
 - Time comes from the server clock. No function takes a caller's `now`.
 - The component does no auth. Check the caller before calling the client.
 - `result` must be a Convex value. It is stored in the key's row, so it counts

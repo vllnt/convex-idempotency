@@ -77,6 +77,18 @@ export interface IdempotencyOptions<TResult> {
    */
   upsertOnMissing?: boolean | undefined;
   /**
+   * Fence stale workers that omit `claimId` (recommended). When `true`, a
+   * `complete` without `claimId` on a key with a live inflight claim returns
+   * `{ recorded: false, reason: "superseded" }` and writes nothing. Without it,
+   * once `purge` deletes an expired row and another worker re-claims the key, a
+   * stalled worker's `complete` without `claimId` is accepted and overwrites the
+   * new worker's claim. A missing key, a done key and a lapsed lease give the
+   * same results as without the option. Default `false` (accepted on a key's
+   * first claim, as in earlier versions). Turn it on once every `complete` passes
+   * the `claimId` from `begin`.
+   */
+  requireClaimId?: boolean | undefined;
+  /**
    * Validates/narrows a stored `result` to `TResult` at the boundary. Applied to
    * the `result` returned by `begin` (`done` replay) and `get`, and to the
    * `result` passed into `complete` before it is stored. Throws on a mismatch.

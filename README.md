@@ -173,6 +173,7 @@ the claim was lost:
 | `missing`      | No row for this key (never claimed, or purged)           | Set `upsertOnMissing: true` to record the result anyway |
 | `expired`      | The inflight lease ran out before `complete`             | Raise `inflightTtlMs`, or set `upsertOnMissing: true`   |
 | `superseded`   | A newer `begin` re-claimed the key after the lease ended | Do not overwrite; the newer attempt owns the key        |
+| `superseded`   | With `requireClaimId: true`: `complete` got no `claimId` while the key holds a live claim (it may be your own) | Pass the `claimId` from `begin`; without it the result is not recorded |
 | `already_done` | Another attempt already recorded a result                | Read it with `get`                                      |
 
 **Fence stale workers (recommended).** Pass the `claimId` from `begin` to every

@@ -167,8 +167,9 @@ after a purge. Calls that cannot hit a live claim give the same results as
 without the option: a missing key (`missing`, or recorded with
 `upsertOnMissing`), a done key (`already_done`) and a lapsed lease (`expired`,
 or recorded with `upsertOnMissing`). It throws no new error. The default is
-`false`, which keeps the first-claim behavior above; turn it on once every
-`complete` passes the `claimId` from `begin`. The component's `complete`
+`false`, which keeps the first-claim behavior above. Turn it on only after every
+`complete` passes the `claimId` from `begin`: a worker that holds the live claim
+but omits its `claimId` also gets `superseded`, and its result is not recorded. The component's `complete`
 mutation takes the same flag as an optional `requireClaimId` argument.
 
 **Expiry check order:** `complete` checks the done-state **before** expiry. An

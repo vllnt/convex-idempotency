@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [0.2.1] - 2026-11-30
 
+### Added
+
+- Client option `requireClaimId` (default `false`, recommended). With it on, a `complete` without
+  `claimId` on a key with a live claim returns `superseded` and writes nothing, so a stalled worker
+  can no longer overwrite a new worker's claim after `purge` deleted the expired row. Missing,
+  done and lapsed keys give the same results as before. Off, nothing changes.
+
 ### Changed
 
 - Internal: the privacy check gives the same result on macOS as on Linux (unsupported pattern

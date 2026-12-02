@@ -51,6 +51,7 @@ export interface IdempotencyComponent {
         claimId?: string;
         doneTtlMs: number;
         upsertOnMissing: boolean;
+        requireClaimId?: boolean;
       },
       CompleteResult
     >;
@@ -101,7 +102,8 @@ export interface CompleteOptions {
   /**
    * Fencing token returned by the successful `begin` claim. Pass it: without it,
    * a stale worker is fenced only while the key's row survives, and `purge`
-   * deleting an expired row lets its `complete` through again.
+   * deleting an expired row lets its `complete` through again (unless the client
+   * sets `requireClaimId`).
    */
   claimId?: string | undefined;
   doneTtlMs?: number | undefined;
@@ -137,6 +139,7 @@ export class Idempotency<TResult = unknown> {
   private readonly defaultInflightTtlMs: number;
   private readonly defaultDoneTtlMs: number;
   private readonly defaultUpsertOnMissing: boolean;
+  private readonly requireClaimId: boolean;
   private readonly resultValidator: ResultParser<TResult> | undefined;
 
   constructor(
@@ -148,6 +151,7 @@ export class Idempotency<TResult = unknown> {
       options.defaultInflightTtlMs ?? DEFAULT_INFLIGHT_TTL_MS;
     this.defaultDoneTtlMs = options.defaultDoneTtlMs ?? DEFAULT_DONE_TTL_MS;
     this.defaultUpsertOnMissing = options.upsertOnMissing ?? false;
+    this.requireClaimId = options.requireClaimId ?? false;
     this.resultValidator = options.resultValidator;
   }
 
@@ -204,6 +208,8 @@ export class Idempotency<TResult = unknown> {
    * `recorded: false` with a `reason` when the claim was lost (missing, expired,
    * superseded, or already done) so the host can react to dropped work.
    * `result` is validated against the host validator before it is stored.
+   * With the `requireClaimId` client option, a call without `opts.claimId`
+   * returns `superseded` while the key holds a live claim.
    *
    * @throws `ConvexError({ code: "INVALID_KEY" | "INVALID_SCOPE" })` when `key` or
    *   the scope is empty or longer than 256 characters, as for `begin`.
@@ -223,6 +229,7 @@ export class Idempotency<TResult = unknown> {
       ...(opts.claimId === undefined ? {} : { claimId: opts.claimId }),
       doneTtlMs: opts.doneTtlMs ?? this.defaultDoneTtlMs,
       upsertOnMissing: opts.upsertOnMissing ?? this.defaultUpsertOnMissing,
+      ...(this.requireClaimId ? { requireClaimId: true } : {}),
     });
   }
 

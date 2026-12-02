@@ -43,6 +43,7 @@ export default app;
 | `defaultInflightTtlMs` | `number`                | `60_000`     | Inflight lease (ms) used when `begin` omits `inflightTtlMs`                            |
 | `defaultDoneTtlMs`     | `number`                | `86_400_000` | Done grace (ms) used when `complete` omits `doneTtlMs`                                 |
 | `upsertOnMissing`      | `boolean`               | `false`      | `complete` records a `missing` or `expired` key as `done` instead of `recorded: false` |
+| `requireClaimId`       | `boolean`               | `false`      | `complete` without `claimId` on a live claim returns `superseded` (recommended; see [`complete`](#completectx-key-result-opts--completeresult)) |
 | `resultValidator`      | `ResultParser<TResult>` | none         | `(value: unknown) => TResult`; runs on `begin`, `get` and `complete` results           |
 
 Construct the client with the mounted component and optional config:
@@ -58,6 +59,7 @@ export const idem = new Idempotency<MyResult>(components.idempotency, {
   defaultInflightTtlMs: 60_000, // inflight lease (ms) when `begin` omits `inflightTtlMs` (60s)
   defaultDoneTtlMs: 86_400_000, // done grace (ms) when `complete` omits `doneTtlMs` (24h)
   upsertOnMissing: false, // record finished work even if the claim row vanished
+  requireClaimId: true, // fence a stale `complete` that omits `claimId` (recommended)
   resultValidator: (value) => {
     if (
       typeof value !== "object" ||
@@ -156,6 +158,18 @@ row it fails closed as `superseded`. `purge` deletes expired rows, and the next
 claim ID is accepted again, including from a worker whose claim had expired
 before the purge. Pass `claimId` to stay fenced: a stale claim ID returns
 `superseded` whether or not the row was purged.
+
+**`requireClaimId` (recommended).** With the client option
+`requireClaimId: true`, a `complete` without `claimId` on a key whose inflight
+lease is still live returns `{ recorded: false, reason: "superseded" }` and
+writes nothing, so a stalled worker cannot overwrite a newer worker's claim
+after a purge. Calls that cannot hit a live claim give the same results as
+without the option: a missing key (`missing`, or recorded with
+`upsertOnMissing`), a done key (`already_done`) and a lapsed lease (`expired`,
+or recorded with `upsertOnMissing`). It throws no new error. The default is
+`false`, which keeps the first-claim behavior above; turn it on once every
+`complete` passes the `claimId` from `begin`. The component's `complete`
+mutation takes the same flag as an optional `requireClaimId` argument.
 
 **Expiry check order:** `complete` checks the done-state **before** expiry. An
 expired done key therefore returns `already_done`, not `expired` — a prior

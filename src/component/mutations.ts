@@ -130,6 +130,14 @@ export const begin = mutation({
  * anyway — for hosts that would rather record the finished work than drop it.
  * Time is server-sourced.
  *
+ * **Fencing without `claimId`:** a `complete` without `claimId` is accepted on a
+ * key's first claim. Once `purge` deletes an expired row, the next `begin` starts
+ * a new first claim, so a stalled worker's `complete` without `claimId` would be
+ * accepted over the new worker's live claim. Set `requireClaimId: true` to fence
+ * that: a `complete` without `claimId` on a live inflight claim then returns
+ * `superseded` and writes nothing. Calls that cannot hit a live claim (missing
+ * key, done key, lapsed lease) keep their results. Default `false` (unchanged).
+ *
  * **Expiry check order (intentional asymmetry):** `complete` checks the
  * done-state BEFORE expiry. An expired done key therefore returns
  * `already_done`, not `expired`. This is intentional: a worker that manages to
@@ -155,6 +163,7 @@ export const complete = mutation({
     claimId: v.optional(v.string()),
     doneTtlMs: v.number(),
     upsertOnMissing: v.boolean(),
+    requireClaimId: v.optional(v.boolean()),
   },
   returns: completeResult,
   handler: async (ctx, args) => {
@@ -198,7 +207,9 @@ export const complete = mutation({
 
     if (
       (args.claimId !== undefined && args.claimId !== existing.claimId) ||
-      (args.claimId === undefined && (existing.claimGeneration ?? 1) > 1)
+      (args.claimId === undefined &&
+        ((existing.claimGeneration ?? 1) > 1 ||
+          (args.requireClaimId === true && existing.expiresAt > now)))
     ) {
       return { recorded: false as const, reason: "superseded" as const };
     }

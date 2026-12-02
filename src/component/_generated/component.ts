@@ -40,6 +40,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           claimId?: string;
           doneTtlMs: number;
           key: string;
+          requireClaimId?: boolean;
           result?: any;
           scope: string;
           upsertOnMissing: boolean;

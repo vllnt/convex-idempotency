@@ -168,13 +168,12 @@ from the action, and record in a second mutation. Carry the same `scope` and
 **Handle a lost claim.** `complete` returns `{ recorded: false, reason }` when
 the claim was lost:
 
-| `reason`       | Meaning                                                  | What to do                                              |
-| -------------- | -------------------------------------------------------- | ------------------------------------------------------- |
-| `missing`      | No row for this key (never claimed, or purged)           | Set `upsertOnMissing: true` to record the result anyway |
-| `expired`      | The inflight lease ran out before `complete`             | Raise `inflightTtlMs`, or set `upsertOnMissing: true`   |
-| `superseded`   | A newer `begin` re-claimed the key after the lease ended | Do not overwrite; the newer attempt owns the key        |
-| `superseded`   | With `requireClaimId: true`: `complete` got no `claimId` while the key holds a live claim (it may be your own) | Pass the `claimId` from `begin`; without it the result is not recorded |
-| `already_done` | Another attempt already recorded a result                | Read it with `get`                                      |
+| `reason`       | Meaning                                                                                                                                               | What to do                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `missing`      | No row for this key (never claimed, or purged)                                                                                                        | Set `upsertOnMissing: true` to record the result anyway                                                |
+| `expired`      | The inflight lease ran out before `complete`                                                                                                          | Raise `inflightTtlMs`, or set `upsertOnMissing: true`                                                  |
+| `superseded`   | A newer `begin` re-claimed the key after the lease ended, or (with `requireClaimId: true`) `complete` had no `claimId` on a live claim, even your own | Do not overwrite; the newer attempt owns the key. If you left out `claimId`, pass the one from `begin` |
+| `already_done` | Another attempt already recorded a result                                                                                                             | Read it with `get`                                                                                     |
 
 **Fence stale workers (recommended).** Pass the `claimId` from `begin` to every
 `complete`, then construct the client with `requireClaimId: true`. A `complete`

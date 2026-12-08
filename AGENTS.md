@@ -113,7 +113,8 @@ passes an opaque `key`. `scope` provides namespacing per tenant/operation-type; 
 
 ## Conventions
 
-- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by `@vllnt/eslint-config/convex`).
+- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by `convexNode` from
+  `@vllnt/eslint-config/convex-node`).
 - Explicit `args` + `returns` on every Convex function.
 - Host data via typed generics / `resultValidator` — never `v.any()` dumps; `jsonValue` is the
   documented last resort for the stored opaque result.
@@ -131,7 +132,7 @@ passes an opaque `key`. `scope` provides namespacing per tenant/operation-type; 
 | `peerDependencies.convex` version | `llms.txt` context line (`convex@^X.Y.Z`), `docs/API.md` Compatibility line, README `## Compatibility` peer range |
 | Lifecycle / expiry asymmetry | `docs/API.md` begin/complete sections, Key design decisions above |
 | Shipped files (`package.json` `files`) or `exports` | `scripts/test-package.mjs` required list; `scripts/test-package-consumer.mjs` consumer (it must use every public export); run `pnpm build && pnpm test:package` |
-| README sections/examples, Links, footer, `llms.txt` Ecosystem, exports or error codes | Run `pnpm build && pnpm test:package`; it runs `scripts/check-docs.mjs` |
+| README sections/examples, Links, footer, `llms.txt` Ecosystem, exports or error codes | Run `pnpm build && pnpm test:package`; it runs `scripts/check-documentation.mjs` |
 | Any change | `pnpm generate:llms` to check the `llms.txt` links |
 
 Grep old values before committing (e.g. `git grep "1.36.1"` → must be empty).
@@ -143,3 +144,12 @@ Grep old values before committing (e.g. `git grep "1.36.1"` → must be empty).
 - Run `pnpm codegen` to regenerate them and commit the generated output unchanged.
 - Exception: `example/convex/_generated/ai/` is written by `pnpm exec convex ai-files install`
   (see the top of this file), not by `pnpm codegen`, and is git-ignored, so never commit it.
+
+## Foundation
+
+This package follows @vllnt/typescript and @vllnt/eslint-config strictly. Never
+turn off a tsconfig flag, add a local rule override or ignore, or use an inline
+eslint config to get green. A disable comment is for one line, names the rule
+and gives a reason (`// eslint-disable-next-line <rule> -- <why>`). If a rule is
+wrong, fix it in @vllnt/eslint-config. `pnpm lint` and `pnpm typecheck` pass
+with zero warnings.

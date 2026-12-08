@@ -3,13 +3,7 @@ import type {
   FunctionReference,
   FunctionReturnType,
 } from "convex/server";
-import type {
-  BeginResult,
-  CompleteResult,
-  IdempotencyOptions,
-  KeyState,
-  ResultParser,
-} from "./types.js";
+
 import {
   DEFAULT_DONE_TTL_MS,
   DEFAULT_INFLIGHT_TTL_MS,
@@ -17,15 +11,23 @@ import {
   DEFAULT_SCOPE,
 } from "../shared.js";
 
+import type {
+  BeginResult,
+  CompleteResult,
+  IdempotencyOptions,
+  KeyState,
+  ResultParser,
+} from "./types.js";
+
 /**
  * The component's raw `begin` return, before the client narrows `result`. The
  * stored outcome is opaque here (`unknown`); the {@link Idempotency} client runs
  * the host `resultValidator` over it at its typed boundary.
  */
 type RawBegin =
-  | { state: "fresh"; claimId: string }
-  | { state: "inflight"; expiresAt: number; retryAfterMs: number }
-  | { state: "done"; result?: unknown };
+  | { claimId: string; state: "fresh" }
+  | { expiresAt: number; retryAfterMs: number; state: "inflight" }
+  | { result?: unknown; state: "done" };
 
 /**
  * The idempotency component's function references, as exposed on the host via
@@ -33,32 +35,33 @@ type RawBegin =
  * (`unknown`); the {@link Idempotency} client narrows it to `TResult` at its
  * own typed boundary.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface IdempotencyComponent {
   mutations: {
     begin: FunctionReference<
       "mutation",
       "internal",
-      { key: string; scope: string; inflightTtlMs: number },
+      { inflightTtlMs: number; key: string; scope: string },
       RawBegin
     >;
     complete: FunctionReference<
       "mutation",
       "internal",
       {
-        key: string;
-        scope: string;
-        result?: unknown;
         claimId?: string;
         doneTtlMs: number;
-        upsertOnMissing: boolean;
+        key: string;
         requireClaimId?: boolean;
+        result?: unknown;
+        scope: string;
+        upsertOnMissing: boolean;
       },
       CompleteResult
     >;
     purge: FunctionReference<
       "mutation",
       "internal",
-      { before?: number; batch: number },
+      { batch: number; before?: number },
       number
     >;
   };
@@ -67,38 +70,39 @@ export interface IdempotencyComponent {
       "query",
       "internal",
       { key: string; scope: string },
-      {
-        status: "inflight" | "done";
-        result?: unknown;
+      null | {
         expiresAt: number;
-      } | null
+        result?: unknown;
+        status: "done" | "inflight";
+      }
     >;
   };
 }
 
-interface RunQueryCtx {
-  runQuery<Q extends FunctionReference<"query", "internal">>(
-    reference: Q,
-    args: FunctionArgs<Q>,
-  ): Promise<FunctionReturnType<Q>>;
-}
+type RunQueryCtx = {
+  runQuery<TQuery extends FunctionReference<"query", "internal">>(
+    reference: TQuery,
+    args: FunctionArgs<TQuery>,
+  ): Promise<FunctionReturnType<TQuery>>;
+};
 
-interface RunMutationCtx {
-  runMutation<M extends FunctionReference<"mutation", "internal">>(
-    reference: M,
-    args: FunctionArgs<M>,
-  ): Promise<FunctionReturnType<M>>;
-}
+type RunMutationCtx = {
+  runMutation<TMutation extends FunctionReference<"mutation", "internal">>(
+    reference: TMutation,
+    args: FunctionArgs<TMutation>,
+  ): Promise<FunctionReturnType<TMutation>>;
+};
 
 /** Per-call overrides for `scope` and the inflight lease. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface BeginOptions {
-  scope?: string | undefined;
   inflightTtlMs?: number | undefined;
+  scope?: string | undefined;
 }
 
 /** Per-call overrides for `scope`, the done grace window, and lost-claim upsert. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface CompleteOptions {
-  scope?: string | undefined;
   /**
    * Fencing token returned by the successful `begin` claim. Pass it: without it,
    * a stale worker is fenced only while the key's row survives, and `purge`
@@ -107,6 +111,7 @@ export interface CompleteOptions {
    */
   claimId?: string | undefined;
   doneTtlMs?: number | undefined;
+  scope?: string | undefined;
   upsertOnMissing?: boolean | undefined;
 }
 
@@ -115,8 +120,8 @@ export interface CompleteOptions {
  * records its result, `get` reads it and `purge` deletes expired keys. The host
  * owns meaning and auth; it passes an opaque `key` and an optional `scope`, and
  * stores a `TResult` outcome that replays return. Pass a `resultValidator` to
- * check the stored value at the boundary; without one it is returned unchecked
- * as `TResult`.
+ * check the stored value at the boundary; without one the client returns it
+ * unchecked as `TResult`.
  *
  * @typeParam TResult - The host's stored outcome type (defaults to `unknown`).
  * @see https://oss.vllnt.com/packages/convex-idempotency
@@ -186,18 +191,18 @@ export class Idempotency<TResult = unknown> {
   async begin(
     ctx: RunMutationCtx,
     key: string,
-    opts: BeginOptions = {},
+    options: BeginOptions = {},
   ): Promise<BeginResult<TResult>> {
     const r: RawBegin = await ctx.runMutation(this.component.mutations.begin, {
+      inflightTtlMs: options.inflightTtlMs ?? this.defaultInflightTtlMs,
       key,
-      scope: this.scopeOf(opts.scope),
-      inflightTtlMs: opts.inflightTtlMs ?? this.defaultInflightTtlMs,
+      scope: this.scopeOf(options.scope),
     });
     if (r.state === "done") {
       const result = this.parseResult(r.result);
       return result === undefined
         ? { state: "done" }
-        : { state: "done", result };
+        : { result, state: "done" };
     }
     return r;
   }
@@ -207,28 +212,29 @@ export class Idempotency<TResult = unknown> {
    * Returns a discriminated outcome: `recorded: true` on success, or
    * `recorded: false` with a `reason` when the claim was lost (missing, expired,
    * superseded, or already done) so the host can react to dropped work.
-   * `result` is validated against the host validator before it is stored.
+   * The host validator checks `result` before the component stores it.
    * With the `requireClaimId` client option, a call without `opts.claimId`
    * returns `superseded` while the key holds a live claim.
    *
    * @throws `ConvexError({ code: "INVALID_KEY" | "INVALID_SCOPE" })` when `key` or
    *   the scope is empty or longer than 256 characters, as for `begin`.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   complete(
     ctx: RunMutationCtx,
     key: string,
     result?: TResult,
-    opts: CompleteOptions = {},
+    options: CompleteOptions = {},
   ): Promise<CompleteResult> {
     const validated =
       result === undefined ? undefined : this.parseResult(result);
     return ctx.runMutation(this.component.mutations.complete, {
       key,
-      scope: this.scopeOf(opts.scope),
+      scope: this.scopeOf(options.scope),
       ...(validated === undefined ? {} : { result: validated }),
-      ...(opts.claimId === undefined ? {} : { claimId: opts.claimId }),
-      doneTtlMs: opts.doneTtlMs ?? this.defaultDoneTtlMs,
-      upsertOnMissing: opts.upsertOnMissing ?? this.defaultUpsertOnMissing,
+      ...(options.claimId === undefined ? {} : { claimId: options.claimId }),
+      doneTtlMs: options.doneTtlMs ?? this.defaultDoneTtlMs,
+      upsertOnMissing: options.upsertOnMissing ?? this.defaultUpsertOnMissing,
       ...(this.requireClaimId ? { requireClaimId: true } : {}),
     });
   }
@@ -244,6 +250,7 @@ export class Idempotency<TResult = unknown> {
       scope: this.scopeOf(scope),
     });
     if (row === null) {
+      // eslint-disable-next-line unicorn/no-null -- `get` is published as returning `null` for a missing key, like Convex `db.get`
       return null;
     }
     const result = this.parseResult(row.result);
@@ -262,19 +269,19 @@ export class Idempotency<TResult = unknown> {
    */
   purge(
     ctx: RunMutationCtx,
-    opts: { before?: number | undefined; batch?: number | undefined } = {},
+    options: { batch?: number | undefined; before?: number | undefined } = {},
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.purge, {
-      ...(opts.before === undefined ? {} : { before: opts.before }),
-      batch: opts.batch ?? DEFAULT_PURGE_BATCH,
+      ...(options.before === undefined ? {} : { before: options.before }),
+      batch: options.batch ?? DEFAULT_PURGE_BATCH,
     });
   }
 }
 
-export type {
-  BeginResult,
-  CompleteResult,
-  IdempotencyOptions,
-  KeyState,
-  ResultParser,
-};
+export {
+  type BeginResult,
+  type CompleteResult,
+  type IdempotencyOptions,
+  type KeyState,
+  type ResultParser,
+} from "./types.js";

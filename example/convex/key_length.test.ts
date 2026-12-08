@@ -1,21 +1,19 @@
-import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
+import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
 import { api } from "../../src/component/_generated/api";
 import schema from "../../src/component/schema";
 
 const modules = import.meta.glob("../../src/component/**/*.ts");
 
-/** Asserts that `call` rejects with a `ConvexError` whose `data` is exactly `{ code, message }`. */
+/** Asserts that `call` rejects with a `ConvexError` whose `data` equals `{ code, message }`. */
 async function expectConvexError(
   call: Promise<unknown>,
   code: string,
   message: string,
 ): Promise<void> {
-  const error: unknown = await call.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
+  const error: unknown = await call.catch((error_: unknown) => error_);
   expect(error).toBeInstanceOf(ConvexError);
   expect(
     (error as ConvexError<{ code: string; message: string }>).data,
@@ -26,26 +24,29 @@ const setup = () => convexTest(schema, modules);
 type T = ReturnType<typeof setup>;
 
 const rowCount = (t: T) =>
-  t.run(async (ctx) => (await ctx.db.query("keys").collect()).length);
+  t.run(async (ctx) => {
+    const rows = await ctx.db.query("keys").collect();
+    return rows.length;
+  });
 
 const callers = {
   begin: (t: T, key: string, scope: string) =>
-    t.mutation(api.mutations.begin, { key, scope, inflightTtlMs: 60_000 }),
+    t.mutation(api.mutations.begin, { inflightTtlMs: 60_000, key, scope }),
   complete: (t: T, key: string, scope: string) =>
     t.mutation(api.mutations.complete, {
-      key,
-      scope,
-      result: "r",
       doneTtlMs: 60_000,
+      key,
+      result: "r",
+      scope,
       upsertOnMissing: true,
     }),
 };
 
 const cases = [
-  { fn: "begin", field: "key", code: "INVALID_KEY" },
-  { fn: "begin", field: "scope", code: "INVALID_SCOPE" },
-  { fn: "complete", field: "key", code: "INVALID_KEY" },
-  { fn: "complete", field: "scope", code: "INVALID_SCOPE" },
+  { code: "INVALID_KEY", field: "key", fn: "begin" },
+  { code: "INVALID_SCOPE", field: "scope", fn: "begin" },
+  { code: "INVALID_KEY", field: "key", fn: "complete" },
+  { code: "INVALID_SCOPE", field: "scope", fn: "complete" },
 ] as const;
 
 /** Calls `fn` with `value` as the tested field and a short valid value for the other one. */
@@ -103,20 +104,20 @@ describe("key and scope length cap (256, string.length)", () => {
     const key = "k".repeat(300);
     await t.run((ctx) =>
       ctx.db.insert("keys", {
+        claimGeneration: 1,
+        claimId: "old",
+        expiresAt: 1000,
         key,
+        result: "old result",
         scope: "s",
         status: "done",
-        claimId: "old",
-        claimGeneration: 1,
-        result: "old result",
-        expiresAt: 1_000,
       }),
     );
 
     expect(await t.query(api.queries.get, { key, scope: "s" })).toStrictEqual({
-      status: "done",
+      expiresAt: 1000,
       result: "old result",
-      expiresAt: 1_000,
+      status: "done",
     });
     for (const fn of ["begin", "complete"] as const) {
       await expectConvexError(
@@ -126,11 +127,11 @@ describe("key and scope length cap (256, string.length)", () => {
       );
     }
     expect(await t.query(api.queries.get, { key, scope: "s" })).toMatchObject({
+      expiresAt: 1000,
       result: "old result",
-      expiresAt: 1_000,
     });
 
-    vi.setSystemTime(2_000);
+    vi.setSystemTime(2000);
     expect(await t.mutation(api.mutations.purge, { batch: 200 })).toBe(1);
     expect(await t.query(api.queries.get, { key, scope: "s" })).toBeNull();
   });

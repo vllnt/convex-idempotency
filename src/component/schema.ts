@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+
 import { jsonValue } from "./validators.js";
 
 /**
@@ -10,13 +11,13 @@ import { jsonValue } from "./validators.js";
  */
 export default defineSchema({
   keys: defineTable({
+    claimGeneration: v.optional(v.number()),
+    claimId: v.optional(v.string()),
+    expiresAt: v.number(),
     key: v.string(),
+    result: v.optional(jsonValue),
     scope: v.string(),
     status: v.union(v.literal("inflight"), v.literal("done")),
-    claimId: v.optional(v.string()),
-    claimGeneration: v.optional(v.number()),
-    result: v.optional(jsonValue),
-    expiresAt: v.number(),
   })
     .index("by_scope_key", ["scope", "key"])
     .index("by_expires", ["expiresAt"]),

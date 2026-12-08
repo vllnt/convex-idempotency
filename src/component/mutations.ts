@@ -1,12 +1,18 @@
 import { ConvexError, v } from "convex/values";
-import { api } from "./_generated/api.js";
-import { mutation } from "./_generated/server.js";
+
 import { MAX_KEY_LENGTH, MAX_PURGE_BATCH } from "../shared.js";
+
+import { api } from "./_generated/api.js";
+import type { Doc } from "./_generated/dataModel.js";
+import { mutation, type MutationCtx } from "./_generated/server.js";
 import { beginResult, completeResult, jsonValue } from "./validators.js";
 
 function validateKeyAndScope(key: string, scope: string): void {
   if (key === "") {
-    throw new ConvexError({ code: "INVALID_KEY", message: "key must not be empty" });
+    throw new ConvexError({
+      code: "INVALID_KEY",
+      message: "key must not be empty",
+    });
   }
   if (key.length > MAX_KEY_LENGTH) {
     throw new ConvexError({
@@ -15,7 +21,10 @@ function validateKeyAndScope(key: string, scope: string): void {
     });
   }
   if (scope === "") {
-    throw new ConvexError({ code: "INVALID_SCOPE", message: "scope must not be empty" });
+    throw new ConvexError({
+      code: "INVALID_SCOPE",
+      message: "scope must not be empty",
+    });
   }
   if (scope.length > MAX_KEY_LENGTH) {
     throw new ConvexError({
@@ -25,8 +34,100 @@ function validateKeyAndScope(key: string, scope: string): void {
   }
 }
 
+function validateInflightTtl(ttl: number): void {
+  if (!(ttl > 0 && Number.isFinite(ttl))) {
+    throw new ConvexError({
+      code: "INVALID_TTL",
+      message: "inflightTtlMs must be a positive finite number",
+    });
+  }
+}
+
+function validateDoneTtl(ttl: number): void {
+  if (!(ttl > 0 && Number.isFinite(ttl))) {
+    throw new ConvexError({
+      code: "INVALID_TTL",
+      message: "doneTtlMs must be a positive finite number",
+    });
+  }
+}
+
+type KeyRef = { key: string; scope: string };
+
+function findKey(ctx: MutationCtx, ref: KeyRef) {
+  return ctx.db
+    .query("keys")
+    .withIndex("by_scope_key", (q) =>
+      q.eq("scope", ref.scope).eq("key", ref.key),
+    )
+    .unique();
+}
+
+/** Claims a key for a new attempt: inserts its row, or re-mints an expired one. */
+async function mintClaim(
+  ctx: MutationCtx,
+  claim: { existing: Doc<"keys"> | null; expiresAt: number; ref: KeyRef },
+): Promise<ReturnType<typeof crypto.randomUUID>> {
+  const { existing, expiresAt, ref } = claim;
+  const claimId = crypto.randomUUID();
+  await (existing === null
+    ? ctx.db.insert("keys", {
+        claimGeneration: 1,
+        claimId,
+        expiresAt,
+        key: ref.key,
+        scope: ref.scope,
+        status: "inflight",
+      })
+    : ctx.db.patch("keys", existing._id, {
+        // A row written before claim generations existed counts as generation 1.
+        claimGeneration: (existing.claimGeneration ?? 1) + 1,
+        claimId,
+        expiresAt,
+        result: undefined,
+        status: "inflight",
+      }));
+  return claimId;
+}
+
+/** Records a `done` row for a key that has none (`upsertOnMissing`). */
+async function insertDone(
+  ctx: MutationCtx,
+  args: KeyRef & { claimId?: string; result?: unknown },
+  expiresAt: number,
+): Promise<void> {
+  await ctx.db.insert("keys", {
+    claimGeneration: 1,
+    claimId: args.claimId ?? crypto.randomUUID(),
+    expiresAt,
+    key: args.key,
+    result: args.result,
+    scope: args.scope,
+    status: "done",
+  });
+}
+
+/** True when the caller no longer holds the claim on `existing`. */
+function isSuperseded(
+  args: { claimId?: string; requireClaimId?: boolean },
+  existing: Doc<"keys">,
+  now: number,
+): boolean {
+  return (
+    (args.claimId !== undefined && args.claimId !== existing.claimId) ||
+    (args.claimId === undefined &&
+      ((existing.claimGeneration ?? 1) > 1 ||
+        (args.requireClaimId === true && existing.expiresAt > now)))
+  );
+}
+
 function validateBatch(batch: number): void {
-  if (!Number.isFinite(batch) || !Number.isInteger(batch) || batch < 1 || batch > MAX_PURGE_BATCH) {
+  if (
+    !Number.isFinite(batch) ||
+    !Number.isInteger(batch) ||
+    batch < 1 ||
+    batch > MAX_PURGE_BATCH
+  ) {
     throw new ConvexError({
       code: "INVALID_BATCH",
       message: `batch must be an integer between 1 and ${MAX_PURGE_BATCH}`,
@@ -42,10 +143,10 @@ function validateBatch(batch: number): void {
  * re-minted in place (the row id is reused, not deleted and re-inserted).
  *
  * **Expiry check order (intentional asymmetry):** `begin` checks expiry BEFORE
- * the done-state. An expired done key is therefore re-minted `fresh` (the
+ * the done-state. So an expired done key is re-minted `fresh` (the
  * outcome's grace window has elapsed; the key behaves as never-seen). This is the
  * correct recovery path — the done grace exists precisely to replay within the
- * window; outside it the operation may safely re-run.
+ * window; outside it the operation may re-run.
  *
  * @throws `ConvexError({ code: "INVALID_KEY" | "INVALID_SCOPE" })` when `key` or
  *   `scope` is the empty string or longer than 256 characters (`string.length`,
@@ -54,70 +155,41 @@ function validateBatch(batch: number): void {
  *   claimed or completed; it expires and `purge` deletes it.
  * @throws `ConvexError({ code: "INVALID_TTL" })` when `inflightTtlMs` is not a
  *   positive finite number (≤ 0 or non-finite would produce `expiresAt ≤ now`,
- *   immediately expiring the claim and breaking the dedup window).
+ *   so the claim would expire at once and break the dedup window).
  */
 export const begin = mutation({
   args: {
+    inflightTtlMs: v.number(),
     key: v.string(),
     scope: v.string(),
-    inflightTtlMs: v.number(),
   },
-  returns: beginResult,
   handler: async (ctx, args) => {
     validateKeyAndScope(args.key, args.scope);
-    if (!(args.inflightTtlMs > 0 && isFinite(args.inflightTtlMs))) {
-      throw new ConvexError({
-        code: "INVALID_TTL",
-        message: "inflightTtlMs must be a positive finite number",
-      });
-    }
+    validateInflightTtl(args.inflightTtlMs);
 
     const now = Date.now();
-    const existing = await ctx.db
-      .query("keys")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
+    const existing = await findKey(ctx, args);
 
-    const expiresAt = now + args.inflightTtlMs;
-
-    if (existing === null) {
-      const claimId = crypto.randomUUID();
-      await ctx.db.insert("keys", {
-        key: args.key,
-        scope: args.scope,
-        status: "inflight",
-        claimId,
-        claimGeneration: 1,
-        expiresAt,
+    if (existing === null || existing.expiresAt <= now) {
+      const claimId = await mintClaim(ctx, {
+        existing,
+        expiresAt: now + args.inflightTtlMs,
+        ref: args,
       });
-      return { state: "fresh" as const, claimId };
-    }
-
-    if (existing.expiresAt <= now) {
-      const claimId = crypto.randomUUID();
-      await ctx.db.patch("keys", existing._id, {
-        status: "inflight",
-        claimId,
-        // A row written before claim generations existed counts as generation 1.
-        claimGeneration: (existing.claimGeneration ?? 1) + 1,
-        result: undefined,
-        expiresAt,
-      });
-      return { state: "fresh" as const, claimId };
+      return { claimId, state: "fresh" as const };
     }
 
     if (existing.status === "done") {
-      return { state: "done" as const, result: existing.result };
+      return { result: existing.result, state: "done" as const };
     }
 
     return {
-      state: "inflight" as const,
       expiresAt: existing.expiresAt,
       retryAfterMs: existing.expiresAt - now,
+      state: "inflight" as const,
     };
   },
+  returns: beginResult,
 });
 
 /**
@@ -139,7 +211,7 @@ export const begin = mutation({
  * key, done key, lapsed lease) keep their results. Default `false` (unchanged).
  *
  * **Expiry check order (intentional asymmetry):** `complete` checks the
- * done-state BEFORE expiry. An expired done key therefore returns
+ * done-state BEFORE expiry. So an expired done key returns
  * `already_done`, not `expired`. This is intentional: a worker that manages to
  * call `complete` on a key that is already `done` — even if the done row's grace
  * window has since lapsed — must not overwrite a prior winner's recorded outcome.
@@ -153,92 +225,59 @@ export const begin = mutation({
  *   claimed or completed; it expires and `purge` deletes it.
  * @throws `ConvexError({ code: "INVALID_TTL" })` when `doneTtlMs` is not a
  *   positive finite number (≤ 0 or non-finite would produce `expiresAt ≤ now`,
- *   immediately expiring the done grace window on creation).
+ *   so the done grace window would expire on creation).
  */
 export const complete = mutation({
   args: {
-    key: v.string(),
-    scope: v.string(),
-    result: v.optional(jsonValue),
     claimId: v.optional(v.string()),
     doneTtlMs: v.number(),
-    upsertOnMissing: v.boolean(),
+    key: v.string(),
     requireClaimId: v.optional(v.boolean()),
+    result: v.optional(jsonValue),
+    scope: v.string(),
+    upsertOnMissing: v.boolean(),
   },
-  returns: completeResult,
   handler: async (ctx, args) => {
     validateKeyAndScope(args.key, args.scope);
-    if (!(args.doneTtlMs > 0 && isFinite(args.doneTtlMs))) {
-      throw new ConvexError({
-        code: "INVALID_TTL",
-        message: "doneTtlMs must be a positive finite number",
-      });
-    }
+    validateDoneTtl(args.doneTtlMs);
 
     const now = Date.now();
-    const existing = await ctx.db
-      .query("keys")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
-
+    const existing = await findKey(ctx, args);
     const expiresAt = now + args.doneTtlMs;
 
     if (existing === null) {
-      if (args.upsertOnMissing) {
-        await ctx.db.insert("keys", {
-          key: args.key,
-          scope: args.scope,
-          status: "done",
-          claimId: args.claimId ?? crypto.randomUUID(),
-          claimGeneration: 1,
-          result: args.result,
-          expiresAt,
-        });
-        return { recorded: true as const };
+      if (!args.upsertOnMissing) {
+        return { reason: "missing" as const, recorded: false as const };
       }
-      return { recorded: false as const, reason: "missing" as const };
+      await insertDone(ctx, args, expiresAt);
+      return { recorded: true as const };
     }
 
     if (existing.status === "done") {
-      return { recorded: false as const, reason: "already_done" as const };
+      return { reason: "already_done" as const, recorded: false as const };
     }
-
-    if (
-      (args.claimId !== undefined && args.claimId !== existing.claimId) ||
-      (args.claimId === undefined &&
-        ((existing.claimGeneration ?? 1) > 1 ||
-          (args.requireClaimId === true && existing.expiresAt > now)))
-    ) {
-      return { recorded: false as const, reason: "superseded" as const };
+    if (isSuperseded(args, existing, now)) {
+      return { reason: "superseded" as const, recorded: false as const };
     }
-
-    if (existing.expiresAt <= now) {
-      if (args.upsertOnMissing) {
-        await ctx.db.patch("keys", existing._id, {
-          status: "done",
-          result: args.result,
-          expiresAt,
-        });
-        return { recorded: true as const };
-      }
-      return { recorded: false as const, reason: "expired" as const };
+    // A lapsed lease is recorded only with `upsertOnMissing`.
+    if (existing.expiresAt <= now && !args.upsertOnMissing) {
+      return { reason: "expired" as const, recorded: false as const };
     }
 
     await ctx.db.patch("keys", existing._id, {
-      status: "done",
-      result: args.result,
       expiresAt,
+      result: args.result,
+      status: "done",
     });
     return { recorded: true as const };
   },
+  returns: completeResult,
 });
 
 /**
  * Delete up to `batch` keys whose `expiresAt < before`, oldest first via the
  * `by_expires` index. `before` defaults to the server clock (`Date.now()`) when
- * omitted, so the built-in cron sweeps exactly the keys expired as of the run.
+ * omitted, so the built-in cron sweeps the keys expired as of the run, and no others.
  * An explicit `before` is trusted as given: a future cutoff also deletes live
  * keys, so never derive it from untrusted input. If a full batch was removed
  * there may be more, so the sweep self-reschedules through `ctx.scheduler` until
@@ -246,12 +285,14 @@ export const complete = mutation({
  * re-running it removes nothing new.
  */
 export const purge = mutation({
-  args: { before: v.optional(v.number()), batch: v.number() },
-  returns: v.number(),
+  args: { batch: v.number(), before: v.optional(v.number()) },
   handler: async (ctx, args) => {
     validateBatch(args.batch);
     if (args.before !== undefined && !Number.isFinite(args.before)) {
-      throw new ConvexError({ code: "INVALID_BEFORE", message: "before must be finite" });
+      throw new ConvexError({
+        code: "INVALID_BEFORE",
+        message: "before must be finite",
+      });
     }
     const before = args.before ?? Date.now();
     const stale = await ctx.db
@@ -263,10 +304,11 @@ export const purge = mutation({
     }
     if (stale.length === args.batch) {
       await ctx.scheduler.runAfter(0, api.mutations.purge, {
-        before,
         batch: args.batch,
+        before,
       });
     }
     return stale.length;
   },
+  returns: v.number(),
 });

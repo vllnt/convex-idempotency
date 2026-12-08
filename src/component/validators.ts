@@ -13,20 +13,20 @@ import { v } from "convex/values";
 export const jsonValue = v.any();
 
 /**
- * Result of {@link begin}. `fresh` — the key was just minted, the caller should
+ * Result of {@link begin}. `fresh` — this call minted the key, the caller should
  * do the work and then `complete`. `inflight` — another attempt holds the key;
  * `expiresAt` is when the lease frees and `retryAfterMs` how long to back off
  * before retrying. `done` — a prior attempt already completed; `result` carries
  * the recorded outcome for a short-circuit replay.
  */
 export const beginResult = v.union(
-  v.object({ state: v.literal("fresh"), claimId: v.string() }),
+  v.object({ claimId: v.string(), state: v.literal("fresh") }),
   v.object({
-    state: v.literal("inflight"),
     expiresAt: v.number(),
     retryAfterMs: v.number(),
+    state: v.literal("inflight"),
   }),
-  v.object({ state: v.literal("done"), result: v.optional(jsonValue) }),
+  v.object({ result: v.optional(jsonValue), state: v.literal("done") }),
 );
 
 /**
@@ -40,19 +40,19 @@ export const beginResult = v.union(
 export const completeResult = v.union(
   v.object({ recorded: v.literal(true) }),
   v.object({
-    recorded: v.literal(false),
     reason: v.union(
       v.literal("missing"),
       v.literal("expired"),
       v.literal("superseded"),
       v.literal("already_done"),
     ),
+    recorded: v.literal(false),
   }),
 );
 
 /** Stored projection of a key returned by {@link get}. */
 export const keyState = v.object({
-  status: v.union(v.literal("inflight"), v.literal("done")),
-  result: v.optional(jsonValue),
   expiresAt: v.number(),
+  result: v.optional(jsonValue),
+  status: v.union(v.literal("inflight"), v.literal("done")),
 });

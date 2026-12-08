@@ -1,7 +1,9 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
 import { Idempotency } from "../../src/client/index";
 import { register } from "../../src/test";
+
 import { components } from "./_generated/api";
 import schema from "./schema";
 
@@ -23,12 +25,19 @@ afterEach(() => {
 });
 
 /** Worker A claims and stalls, purge deletes its row, worker B re-claims. */
-async function staleAfterPurge(idem: Idempotency<{ by: string }>, t: ReturnType<typeof setup>) {
-  const a = await t.run((ctx) => idem.begin(ctx, "job", { inflightTtlMs: 1_000 }));
+async function staleAfterPurge(
+  idem: Idempotency<{ by: string }>,
+  t: ReturnType<typeof setup>,
+) {
+  const a = await t.run((ctx) =>
+    idem.begin(ctx, "job", { inflightTtlMs: 1000 }),
+  );
   if (a.state !== "fresh") throw new Error("expected fresh");
-  vi.setSystemTime(5_000);
+  vi.setSystemTime(5000);
   expect(await t.run((ctx) => idem.purge(ctx))).toBe(1);
-  const b = await t.run((ctx) => idem.begin(ctx, "job", { inflightTtlMs: 60_000 }));
+  const b = await t.run((ctx) =>
+    idem.begin(ctx, "job", { inflightTtlMs: 60_000 }),
+  );
   if (b.state !== "fresh") throw new Error("expected fresh");
   return { a, b };
 }
@@ -41,18 +50,24 @@ describe("requireClaimId: fence stale workers that omit claimId", () => {
     });
     const { b } = await staleAfterPurge(idem, t);
 
-    expect(await t.run((ctx) => idem.complete(ctx, "job", { by: "A" }))).toStrictEqual({
-      recorded: false,
+    expect(
+      await t.run((ctx) => idem.complete(ctx, "job", { by: "A" })),
+    ).toStrictEqual({
       reason: "superseded",
+      recorded: false,
     });
-    expect(await t.run((ctx) => idem.get(ctx, "job"))).toMatchObject({ status: "inflight" });
+    expect(await t.run((ctx) => idem.get(ctx, "job"))).toMatchObject({
+      status: "inflight",
+    });
     // The live worker still records its own result.
     expect(
-      await t.run((ctx) => idem.complete(ctx, "job", { by: "B" }, { claimId: b.claimId })),
+      await t.run((ctx) =>
+        idem.complete(ctx, "job", { by: "B" }, { claimId: b.claimId }),
+      ),
     ).toStrictEqual({ recorded: true });
     expect(await t.run((ctx) => idem.get(ctx, "job"))).toMatchObject({
-      status: "done",
       result: { by: "B" },
+      status: "done",
     });
   });
 
@@ -60,50 +75,68 @@ describe("requireClaimId: fence stale workers that omit claimId", () => {
     const t = setup();
     const idem = new Idempotency<{ by: string }>(components.idempotency);
     await staleAfterPurge(idem, t);
-    expect(await t.run((ctx) => idem.complete(ctx, "job", { by: "A" }))).toStrictEqual({
+    expect(
+      await t.run((ctx) => idem.complete(ctx, "job", { by: "A" })),
+    ).toStrictEqual({
       recorded: true,
     });
   });
 
   test("on: complete with the claimId records; a live first claim without one does not", async () => {
     const t = setup();
-    const idem = new Idempotency<string>(components.idempotency, { requireClaimId: true });
+    const idem = new Idempotency<string>(components.idempotency, {
+      requireClaimId: true,
+    });
     const claim = await t.run((ctx) => idem.begin(ctx, "k"));
     if (claim.state !== "fresh") throw new Error("expected fresh");
     expect(await t.run((ctx) => idem.complete(ctx, "k", "x"))).toStrictEqual({
-      recorded: false,
       reason: "superseded",
+      recorded: false,
     });
     expect(
-      await t.run((ctx) => idem.complete(ctx, "k", "x", { claimId: claim.claimId })),
+      await t.run((ctx) =>
+        idem.complete(ctx, "k", "x", { claimId: claim.claimId }),
+      ),
     ).toStrictEqual({ recorded: true });
   });
 
   test("on: calls that cannot hit a live claim keep today's results", async () => {
     const t = setup();
-    const idem = new Idempotency<string>(components.idempotency, { requireClaimId: true });
-    // No row: missing, or written with upsertOnMissing.
-    expect(await t.run((ctx) => idem.complete(ctx, "none", "x"))).toStrictEqual({
-      recorded: false,
-      reason: "missing",
+    const idem = new Idempotency<string>(components.idempotency, {
+      requireClaimId: true,
     });
+    // No row: missing, or written with upsertOnMissing.
+    expect(await t.run((ctx) => idem.complete(ctx, "none", "x"))).toStrictEqual(
+      {
+        reason: "missing",
+        recorded: false,
+      },
+    );
     expect(
-      await t.run((ctx) => idem.complete(ctx, "none", "x", { upsertOnMissing: true })),
+      await t.run((ctx) =>
+        idem.complete(ctx, "none", "x", { upsertOnMissing: true }),
+      ),
     ).toStrictEqual({ recorded: true });
     // Already done.
-    expect(await t.run((ctx) => idem.complete(ctx, "none", "y"))).toStrictEqual({
-      recorded: false,
-      reason: "already_done",
-    });
+    expect(await t.run((ctx) => idem.complete(ctx, "none", "y"))).toStrictEqual(
+      {
+        reason: "already_done",
+        recorded: false,
+      },
+    );
     // An expired lease, nobody holds it.
-    await t.run((ctx) => idem.begin(ctx, "lapsed", { inflightTtlMs: 1_000 }));
-    vi.setSystemTime(2_000);
-    expect(await t.run((ctx) => idem.complete(ctx, "lapsed", "x"))).toStrictEqual({
-      recorded: false,
+    await t.run((ctx) => idem.begin(ctx, "lapsed", { inflightTtlMs: 1000 }));
+    vi.setSystemTime(2000);
+    expect(
+      await t.run((ctx) => idem.complete(ctx, "lapsed", "x")),
+    ).toStrictEqual({
       reason: "expired",
+      recorded: false,
     });
     expect(
-      await t.run((ctx) => idem.complete(ctx, "lapsed", "x", { upsertOnMissing: true })),
+      await t.run((ctx) =>
+        idem.complete(ctx, "lapsed", "x", { upsertOnMissing: true }),
+      ),
     ).toStrictEqual({ recorded: true });
   });
 });

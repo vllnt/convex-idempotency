@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import {
   copyFileSync,
   mkdirSync,
@@ -27,6 +28,7 @@ import process from "node:process";
  */
 
 const ROOT = join(import.meta.dirname, "..");
+/** @type {{ exports: Record<string, unknown>, name: string, packageManager: string, pnpm: unknown, version: string }} */
 const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const PACKAGE = manifest.name;
 /** Runs under vitest, not plain Node: it uses `import.meta.glob`. */
@@ -54,22 +56,25 @@ function hasRuntimeTarget(target) {
 
 /**
  * @param {string} step
- * @param {string} command
- * @param {string[]} args
+ * @param {string[]} commandLine the command, then its arguments
  * @param {string} cwd
  * @returns {string} stdout
  */
-function run(step, command, args, cwd) {
+function run(step, [command = "", ...commandArguments], cwd) {
   try {
-    return execFileSync(command, args, {
+    return execFileSync(command, commandArguments, {
       cwd,
       encoding: "utf8",
-      stdio: "pipe",
       maxBuffer: 16 * 1024 * 1024,
+      stdio: "pipe",
     });
   } catch (error) {
-    const output = [error.stdout, error.stderr].filter(Boolean).join("\n");
-    throw new Error(`${step}:\n${output.trim() || error.message}`);
+    const failed =
+      /** @type {{ message: string, stderr?: string, stdout?: string }} */ (
+        error
+      );
+    const output = [failed.stdout, failed.stderr].filter(Boolean).join("\n");
+    throw new Error(`${step}:\n${output.trim() || failed.message}`);
   }
 }
 
@@ -78,7 +83,9 @@ function write(path, content) {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(
     path,
-    typeof content === "string" ? content : JSON.stringify(content, null, 2),
+    typeof content === "string"
+      ? content
+      : JSON.stringify(content, undefined, 2),
   );
 }
 
@@ -89,6 +96,7 @@ const runtimeEntries = entries
 const typedEntries = entries
   .map(([key]) => key)
   .filter((key) => key !== "./package.json");
+/** @param {string} key an "exports" key @returns {string} its import specifier */
 const spec = (key) => (key === "." ? PACKAGE : `${PACKAGE}${key.slice(1)}`);
 
 const RUNTIME_CHECK = `
@@ -178,10 +186,10 @@ import {
 } from "convex/server";
 import { v } from "convex/values";
 ${typedEntries
-  .map((key, i) => `import type * as entry${i} from "${spec(key)}";`)
+  .map((key, index) => `import type * as entry${index} from "${spec(key)}";`)
   .join("\n")}
 
-export type Entries = [${typedEntries.map((_, i) => `typeof entry${i}`).join(", ")}];
+export type Entries = [${typedEntries.map((_, index) => `typeof entry${index}`).join(", ")}];
 
 const app = defineApp();
 app.use(idempotency);
@@ -252,14 +260,14 @@ export function mountForTests(): void {
 function tsconfig(resolution) {
   return {
     compilerOptions: {
-      strict: true,
       exactOptionalPropertyTypes: true,
-      skipLibCheck: false,
-      noEmit: true,
-      target: "ES2022",
       lib: ["ES2022", "DOM"],
       module: resolution === "nodenext" ? "NodeNext" : "ESNext",
       moduleResolution: resolution,
+      noEmit: true,
+      skipLibCheck: false,
+      strict: true,
+      target: "ES2022",
       types: [],
     },
     files: ["src/consumer.ts"],
@@ -267,30 +275,39 @@ function tsconfig(resolution) {
 }
 
 const work = mkdtempSync(join(tmpdir(), "convex-idempotency-consumer-"));
+/** @type {Error | undefined} */
 let failure;
 try {
-  const packDir = join(work, "pack");
-  mkdirSync(packDir);
+  const packDirectory = join(work, "pack");
+  mkdirSync(packDirectory);
   const packed = run(
     "npm pack failed",
-    "npm",
-    ["pack", "--ignore-scripts", "--json", "--pack-destination", packDir],
+    [
+      "npm",
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      packDirectory,
+    ],
     ROOT,
   );
-  const tarball = join(packDir, JSON.parse(packed)[0].filename);
+  /** @type {[{ filename: string }]} */
+  const [pack] = JSON.parse(packed);
+  const tarball = join(packDirectory, pack.filename);
 
   const app = join(work, "consumer");
   write(join(app, "package.json"), {
-    name: "consumer",
-    private: true,
-    type: "module",
-    // Same pnpm version, overrides and ignored builds as this repo.
-    packageManager: manifest.packageManager,
-    pnpm: manifest.pnpm,
     dependencies: {
       [PACKAGE]: `file:${tarball}`,
       ...Object.fromEntries(PEERS.map((name) => [name, lockedVersion(name)])),
     },
+    name: "consumer",
+    // Same pnpm version, overrides and ignored builds as this repo.
+    packageManager: manifest.packageManager,
+    pnpm: manifest.pnpm,
+    private: true,
+    type: "module",
   });
   // Same release-age gate as this repo: pnpm 10 reads it only from
   // pnpm-workspace.yaml (settings only), and this install has no lockfile.
@@ -300,8 +317,8 @@ try {
   );
   run(
     "pnpm install of the packed tarball failed",
-    "pnpm",
     [
+      "pnpm",
       "install",
       "--prefer-offline",
       "--no-frozen-lockfile",
@@ -313,40 +330,43 @@ try {
   write(join(app, "runtime-check.mjs"), RUNTIME_CHECK);
   const imported = run(
     "a runtime entry point does not load in Node",
-    process.execPath,
-    ["runtime-check.mjs"],
+    [process.execPath, "runtime-check.mjs"],
     app,
   ).trim();
 
   write(join(app, "test", "register.test.ts"), REGISTER_TEST);
   run(
     `${PACKAGE}/test failed under vitest`,
-    join(ROOT, "node_modules", ".bin", "vitest"),
-    ["run", "--root", app, "--globals"],
+    [
+      join(ROOT, "node_modules", ".bin", "vitest"),
+      "run",
+      "--root",
+      app,
+      "--globals",
+    ],
     app,
   );
 
   write(join(app, "src", "consumer.ts"), CONSUMER);
   const resolutions = ["bundler", "nodenext"];
-  for (const resolution of resolutions) {
+  resolutions.forEach((resolution) => {
     const config = join(app, `tsconfig.${resolution}.json`);
     write(config, tsconfig(resolution));
     run(
       `the consumer does not type-check against the installed package (moduleResolution ${resolution})`,
-      join(ROOT, "node_modules", ".bin", "tsc"),
-      ["--project", config],
+      [join(ROOT, "node_modules", ".bin", "tsc"), "--project", config],
       app,
     );
-  }
-  console.log(
+  });
+  console.info(
     `OK    consumer: installed ${PACKAGE}, ${imported} runtime entry points load, /test runs under vitest, strict consumer type-checks (${resolutions.join(", ")})`,
   );
 } catch (error) {
-  failure = error;
+  failure = error instanceof Error ? error : new Error(String(error));
 } finally {
-  rmSync(work, { recursive: true, force: true });
+  rmSync(work, { force: true, recursive: true });
 }
 if (failure !== undefined) {
   console.error(`FAIL ${failure.message}`);
-  process.exit(1);
+  process.exitCode = 1;
 }

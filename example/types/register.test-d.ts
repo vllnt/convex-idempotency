@@ -1,10 +1,11 @@
-import { convexTest } from "convex-test";
-import type { TestConvex } from "convex-test";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import type { TestConvex } from "convex-test";
+import { convexTest } from "convex-test";
 import { expectTypeOf, test } from "vitest";
+
 import { register } from "../../src/test";
-import schema from "./schema";
+import schema from "../convex/schema";
 
 /**
  * Type-level regression tests for `register(t)`: a consuming app passes a
@@ -21,7 +22,7 @@ test("register accepts the example app's schema", () => {
 
 test("register accepts a host schema with unrelated tables and indexes", () => {
   const hostSchema = defineSchema({
-    todos: defineTable({ text: v.string(), done: v.boolean() }).index(
+    todos: defineTable({ done: v.boolean(), text: v.string() }).index(
       "by_done",
       ["done"],
     ),

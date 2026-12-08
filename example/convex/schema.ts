@@ -4,7 +4,7 @@ import { v } from "convex/values";
 /**
  * The example host app's own tables used by the effect-once and crash-recovery
  * tests. These are host-side state — they prove a component-gated side-effect ran
- * exactly once.
+ * once and only once.
  */
 export default defineSchema({
   counters: defineTable({

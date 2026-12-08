@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import {
   mkdirSync,
   readFileSync,
@@ -90,58 +91,72 @@ const AGENTS_MAX_CHARS = 400;
 
 /** @type {string[]} */
 const problems = [];
+/** @param {string} message */
 const fail = (message) => problems.push(message);
+/** @param {string} path @returns {string} */
 const read = (path) => readFileSync(path, "utf8");
 
-/** GitHub's heading anchor: lowercase, drop punctuation, spaces to hyphens. */
+/** GitHub's heading anchor: lowercase, drop punctuation, spaces to hyphens. @param {string} heading @returns {string} */
 function slug(heading) {
   return heading
     .trim()
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
-    .replace(/\s/g, "-");
+    .replaceAll(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replaceAll(/\s/g, "-");
 }
 
-/** @returns {{ lang: string, body: string, line: number }[]} fenced code blocks */
+/**
+ * @typedef {{ body: string, lang: string, line: number }} Block
+ * @param {string} text
+ * @returns {Block[]} fenced code blocks; an unclosed one runs to the end
+ */
 function codeBlocks(text) {
+  /** @type {Block[]} */
   const blocks = [];
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const open = /^```(\S*)\s*$/.exec(lines[i]);
-    if (!open) continue;
-    const start = i;
-    const body = [];
-    for (i++; i < lines.length && lines[i] !== "```"; i++) body.push(lines[i]);
-    blocks.push({ lang: open[1], body: body.join("\n"), line: start + 1 });
-  }
+  /** @type {{ body: string[], lang: string, line: number } | undefined} */
+  let open;
+  text.split("\n").forEach((line, index) => {
+    if (open === undefined) {
+      const fence = /^```(\S*)\s*$/.exec(line);
+      if (fence) open = { body: [], lang: fence[1] ?? "", line: index + 1 };
+    } else if (line === "```") {
+      blocks.push({ ...open, body: open.body.join("\n") });
+      open = undefined;
+    } else {
+      open.body.push(line);
+    }
+  });
+  if (open !== undefined) blocks.push({ ...open, body: open.body.join("\n") });
   return blocks;
 }
 
-/** Markdown text with fenced code blocks blanked out (keeps line numbers). */
+/** Markdown text with fenced code blocks blanked out (keeps line numbers). @param {string} text @returns {string} */
 function prose(text) {
-  return text.replace(/```[\s\S]*?```/g, (block) =>
-    block.replace(/[^\n]/g, " "),
+  return text.replaceAll(/```[\s\S]*?```/g, (block) =>
+    block.replaceAll(/[^\n]/g, " "),
   );
 }
 
+/** @param {string} text @returns {{ index: number, level: number, text: string }[]} */
 function headings(text) {
   return [...prose(text).matchAll(/^(#{1,6}) (.+)$/gm)].map((m) => ({
-    level: m[1].length,
-    text: m[2].trim(),
     index: m.index,
+    level: (m[1] ?? "").length,
+    text: (m[2] ?? "").trim(),
   }));
 }
 
-/** The body of the `## name` section of a markdown file. */
+/** The body of the `## name` section of a markdown file. @param {string} text @param {string} name @returns {string} */
 function section(text, name) {
   const all = headings(text);
   const at = all.findIndex((h) => h.level === 2 && h.text === name);
-  if (at === -1) return "";
+  const start = all[at];
+  if (start === undefined) return "";
   const end = all.slice(at + 1).find((h) => h.level <= 2);
-  return text.slice(all[at].index, end?.index ?? text.length);
+  return text.slice(start.index, end?.index ?? text.length);
 }
 
-/** True when a Markdown table row in `text` holds every cell value in backticks. */
+/** True when a Markdown table row in `text` holds every cell value in backticks. @param {string} text @param {string[]} values @returns {boolean} */
 function hasRow(text, ...values) {
   return text
     .split("\n")
@@ -152,11 +167,12 @@ function hasRow(text, ...values) {
     );
 }
 
-/** True when `before` ends with a TSDoc block: a comment opened with "/**". */
+/** True when `before` ends with a TSDoc block: a comment opened with "/**". @param {string} before @returns {boolean} */
 function endsWithTsdoc(before) {
   return /\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*$/.test(before);
 }
 
+/** @type {{ peerDependencies: { convex: string } }} */
 const manifest = JSON.parse(read("package.json"));
 const readme = read("README.md");
 const api = read("docs/API.md");
@@ -190,6 +206,7 @@ const whenToUse = section(readme, "When to use");
 const [useWhen = "", avoidWhen = ""] = whenToUse.split(
   /^Do not use it when:$/m,
 );
+/** @param {string} text @returns {number} */
 const bullets = (text) => (text.match(/^- /gm) ?? []).length;
 if (bullets(useWhen) < 2 || bullets(useWhen) > 4)
   fail('"When to use" needs 2 to 4 "use it when" bullets');
@@ -205,8 +222,8 @@ if (installLine === -1 || installLine >= 40)
   );
 const quickStart = readme.indexOf("## Quick start");
 const firstExampleEnd = readmeLines.findIndex(
-  (l, i) =>
-    l === "```" && i > readme.slice(0, quickStart).split("\n").length + 1,
+  (l, index) =>
+    l === "```" && index > readme.slice(0, quickStart).split("\n").length + 1,
 );
 if (quickStart === -1 || firstExampleEnd === -1 || firstExampleEnd >= 40) {
   fail(
@@ -226,7 +243,11 @@ const lastQuickStartEnd = lastQuickStart
 // A badge is any image outside code blocks: Markdown "![" or HTML "<img".
 const firstBadge = prose(readme)
   .split("\n")
-  .findIndex((l) => !l.includes("/.github/assets/thumbnail.png") && (l.includes("![") || /<img\b/i.test(l)));
+  .findIndex(
+    (l) =>
+      !l.includes("/.github/assets/thumbnail.png") &&
+      (l.includes("![") || /<img\b/i.test(l)),
+  );
 if (firstBadge !== -1 && firstBadge <= lastQuickStartEnd)
   fail(
     `README:${firstBadge + 1}: move every badge or image below the last Quick start code block (line ${lastQuickStartEnd + 1})`,
@@ -249,85 +270,98 @@ if (!section(readme, "Compatibility").includes(`\`${peer}\``)) {
 // Code blocks in shipped docs: tagged, TypeScript instead of JavaScript, no
 // elided gaps. "..." is allowed only as spread syntax ("...rest", "...[", "...{", "...(").
 const gap = /\.\.\.(?![\p{L}\p{N}_$[{(])|…/u;
-for (const doc of SHIPPED_DOCS) {
-  for (const block of codeBlocks(read(doc))) {
+SHIPPED_DOCS.forEach((document) => {
+  codeBlocks(read(document)).forEach((block) => {
     if (block.lang === "")
       fail(
-        `${doc}:${block.line}: code block has no language tag; open it with \`\`\`ts, \`\`\`bash or similar`,
+        `${document}:${block.line}: code block has no language tag; open it with \`\`\`ts, \`\`\`bash or similar`,
       );
     if (JS_LANGS.has(block.lang))
       fail(
-        `${doc}:${block.line}: \`\`\`${block.lang} block; write the example in TypeScript and open it with \`\`\`ts so the docs check compiles it`,
+        `${document}:${block.line}: \`\`\`${block.lang} block; write the example in TypeScript and open it with \`\`\`ts so the docs check compiles it`,
       );
     const at = block.body.split("\n").findIndex((l) => gap.test(l));
     if (at !== -1)
       fail(
-        `${doc}:${block.line + 1 + at}: code block has a "..." gap; write the full code ("..." is allowed only as spread syntax)`,
+        `${document}:${block.line + 1 + at}: code block has a "..." gap; write the full code ("..." is allowed only as spread syntax)`,
       );
-  }
-}
+  });
+});
 
 // Every TypeScript example in README.md and docs/API.md is a file of the app.
 /** @type {Map<string, { body: string, doc: string, line: number }>} */
 const examples = new Map();
-for (const doc of EXAMPLE_DOCS) {
-  for (const block of codeBlocks(read(doc))) {
-    if (!TS_LANGS.has(block.lang)) continue;
-    const path = /^\/\/ (convex\/[\w./-]+\.tsx?)$/.exec(
-      block.body.split("\n")[0],
-    )?.[1];
-    if (path === undefined) {
-      fail(
-        `${doc}:${block.line}: a TypeScript block must start with its file path, e.g. "// convex/orders.ts"`,
-      );
-      continue;
-    }
-    const seen = examples.get(path);
-    if (seen !== undefined && seen.body !== block.body) {
-      fail(
-        `${doc}:${block.line}: ${path} is also the path of ${seen.doc}:${seen.line} with different code; give each example its own file path`,
-      );
-      continue;
-    }
-    examples.set(path, { body: block.body, doc, line: block.line });
+/** @param {string} document @param {Block} block */
+function addExample(document, block) {
+  if (!TS_LANGS.has(block.lang)) return;
+  const path = /^\/\/ (convex\/[\w./-]+\.tsx?)$/.exec(
+    block.body.split("\n")[0] ?? "",
+  )?.[1];
+  if (path === undefined) {
+    fail(
+      `${document}:${block.line}: a TypeScript block must start with its file path, e.g. "// convex/orders.ts"`,
+    );
+    return;
   }
+  const seen = examples.get(path);
+  if (seen !== undefined && seen.body !== block.body) {
+    fail(
+      `${document}:${block.line}: ${path} is also the path of ${seen.doc}:${seen.line} with different code; give each example its own file path`,
+    );
+    return;
+  }
+  examples.set(path, { body: block.body, doc: document, line: block.line });
 }
+EXAMPLE_DOCS.forEach((document) => {
+  codeBlocks(read(document)).forEach((block) => {
+    addExample(document, block);
+  });
+});
 
 // Links and anchors in shipped docs resolve inside the package.
-const packed = new Set(
-  JSON.parse(
-    execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-    }),
-  )[0].files.map((f) => f.path),
+/** @type {[{ files: { path: string }[] }]} */
+const [pack] = JSON.parse(
+  execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  }),
 );
+const packed = new Set(pack.files.map((f) => f.path));
+/** @param {string} path @returns {Set<string>} */
 const anchors = (path) =>
   new Set(headings(read(path)).map((h) => slug(h.text)));
-for (const doc of SHIPPED_DOCS) {
-  for (const [, link] of prose(read(doc)).matchAll(/\]\(([^)\s]+)\)/g)) {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(link)) continue;
-    const [path, anchor] = link.split("#");
-    const target =
-      path === "" ? doc : posix.normalize(posix.join(posix.dirname(doc), path));
-    if (!packed.has(target)) {
-      fail(
-        `${doc}: link ${link} does not resolve to a packed file; fix the path or use an absolute https:// URL`,
-      );
-    } else if (
-      anchor !== undefined &&
-      target.endsWith(".md") &&
-      !anchors(target).has(anchor)
-    ) {
-      fail(
-        `${doc}: link ${link} has no matching heading in ${target}; fix the #anchor or add the heading`,
-      );
-    }
+/** @param {string} document @param {string} link */
+function checkLink(document, link) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(link)) return;
+  const [path = "", anchor] = link.split("#");
+  const target =
+    path === ""
+      ? document
+      : posix.normalize(posix.join(posix.dirname(document), path));
+  if (!packed.has(target)) {
+    fail(
+      `${document}: link ${link} does not resolve to a packed file; fix the path or use an absolute https:// URL`,
+    );
+  } else if (
+    anchor !== undefined &&
+    target.endsWith(".md") &&
+    !anchors(target).has(anchor)
+  ) {
+    fail(
+      `${document}: link ${link} has no matching heading in ${target}; fix the #anchor or add the heading`,
+    );
   }
 }
+SHIPPED_DOCS.forEach((document) => {
+  [...prose(read(document)).matchAll(/\]\(([^)\s]+)\)/g)].forEach(
+    ([, link = ""]) => {
+      checkLink(document, link);
+    },
+  );
+});
 
-// The retired vllnt ".ai" domain appears in no shipped or tracked file. It is
-// built from parts so this script does not contain it either.
+// The retired vllnt ".ai" domain appears in no shipped or tracked file. This
+// script builds it from parts so it does not contain it either.
 const retiredDomain = ["vllnt", "ai"].join(".");
 const retiredPattern = new RegExp(
   `\\b${retiredDomain.replace(".", "\\.")}\\b`,
@@ -336,10 +370,10 @@ const retiredPattern = new RegExp(
 const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
   .split("\0")
   .filter(Boolean);
-for (const path of new Set([...packed, ...tracked])) {
+new Set([...packed, ...tracked]).forEach((path) => {
   if (retiredPattern.test(read(path)))
     fail(`${path} mentions ${retiredDomain}; use vllnt.com`);
-}
+});
 
 // llms.txt gives the same summary, when to use, the peer range, the API
 // reference and errors links, and ends with the ecosystem block.
@@ -351,10 +385,10 @@ if (!llms.includes(peer))
   fail(
     `llms.txt must name the peer range \`${peer}\` from package.json; add it to the summary paragraph`,
   );
-for (const link of ["](./docs/API.md)", "](./docs/API.md#error-codes)"]) {
+["](./docs/API.md)", "](./docs/API.md#error-codes)"].forEach((link) => {
   if (!llms.includes(link))
     fail(`llms.txt lacks the link ${link.slice(2, -1)}`);
-}
+});
 if (!llms.trimEnd().endsWith(`\n${LLMS_ECOSYSTEM.join("\n")}`)) {
   fail(
     `llms.txt must end with exactly this block:\n${LLMS_ECOSYSTEM.join("\n")}`,
@@ -369,29 +403,34 @@ if (llms.split("https://oss.vllnt.com/llms.txt").length !== 2) {
 // Every public export has a README API table row, is named in docs/API.md, and has TSDoc.
 /** @type {Map<string, string>} export name to the declaration file that holds its TSDoc */
 const exported = new Map();
+/** @param {string} file */
 const declarations = (file) => {
   const text = read(file);
-  for (const m of text.matchAll(
-    /^export (?:declare )?(?:class|interface|function|const|type) (\w+)/gm,
-  )) {
-    exported.set(m[1], file);
-  }
-  for (const m of text.matchAll(/^export type \{([^}]+)\}/gm)) {
-    for (const name of m[1]
+  [
+    ...text.matchAll(
+      /^export (?:declare )?(?:class|interface|function|const|type) (\w+)/gm,
+    ),
+  ].forEach(([, name = ""]) => {
+    exported.set(name, file);
+  });
+  [...text.matchAll(/^export type \{([^}]+)\}/gm)].forEach(([, names = ""]) => {
+    names
       .split(",")
       .map((s) => s.trim())
-      .filter(Boolean)) {
-      exported.set(name, "dist/client/types.d.ts");
-    }
-  }
+      .filter(Boolean)
+      .forEach((name) => {
+        exported.set(name, "dist/client/types.d.ts");
+      });
+  });
 };
 declarations("dist/client/index.d.ts");
 declarations("src/test.ts");
 declarations("dist/component/_generated/component.d.ts");
 const apiTable = section(readme, "API");
+/** @param {string} name @returns {boolean} */
 const hasApiRow = (name) =>
   new RegExp(`^\\| \\[\`${name}\`\\]`, "m").test(apiTable);
-for (const [name, file] of exported) {
+exported.forEach((file, name) => {
   if (!hasApiRow(name))
     fail(
       `README "## API" has no row for \`${name}\`; add a row starting with | [\`${name}\`](./docs/API.md#...)`,
@@ -411,8 +450,8 @@ for (const [name, file] of exported) {
     fail(
       `${file}: ${name} has no TSDoc summary; put a /** ... */ comment (not // or /* */) directly above it in src/ and rebuild`,
     );
-}
-for (const method of ["begin", "complete", "get", "purge"]) {
+});
+["begin", "complete", "get", "purge"].forEach((method) => {
   if (!hasApiRow(method))
     fail(
       `README "## API" has no row for \`${method}\`; add a row starting with | [\`${method}\`](./docs/API.md#...)`,
@@ -428,7 +467,7 @@ for (const method of ["begin", "complete", "get", "purge"]) {
       `dist/client/index.d.ts: ${method} has no TSDoc summary; add a /** ... */ comment in src/client/index.ts and rebuild`,
     );
   }
-}
+});
 if (!/^\| \[`convex\.config` default\]/m.test(apiTable))
   fail(
     'README "## API" has no row for the convex.config default export; add a row starting with | [`convex.config` default]',
@@ -440,50 +479,60 @@ if (configAt === -1 || !endsWithTsdoc(configDts.slice(0, configAt))) {
     "dist/component/convex.config.d.ts: the component definition has no TSDoc summary; add a /** ... */ comment in src/component/convex.config.ts and rebuild",
   );
 }
-const classDoc = read("dist/client/index.d.ts").match(
-  /\/\*\*((?:(?!\*\/)[^])*)\*\/\s*export declare class Idempotency/,
-);
-if (!classDoc?.[1].includes(`@see ${PAGE}`))
+const classDocument =
+  /\/\*\*((?:(?!\*\/)[^])*)\*\/\s*export declare class Idempotency/.exec(
+    read("dist/client/index.d.ts"),
+  );
+if (!classDocument?.[1]?.includes(`@see ${PAGE}`))
   fail(
     `the Idempotency class TSDoc lacks "@see ${PAGE}"; add that line in src/client/index.ts and rebuild`,
   );
 
 // Every error code thrown by the component is in the README and docs/API.md
 // tables, and each ConvexError's message appears verbatim in a row with its code.
+/** @type {Set<string>} */
 const codes = new Set();
-for (const file of ["mutations.ts", "queries.ts"]) {
-  for (const m of read(`src/component/${file}`).matchAll(/code: "([A-Z_]+)"/g))
-    codes.add(m[1]);
-}
+["mutations.ts", "queries.ts"].forEach((file) => {
+  [...read(`src/component/${file}`).matchAll(/code: "([A-Z_]+)"/g)].forEach(
+    ([, code = ""]) => codes.add(code),
+  );
+});
 /** @type {Map<string, string>} constants from src/shared.ts, as template literals print them */
 const constants = new Map();
-for (const [, key, value] of read("src/shared.ts").matchAll(
-  /^export const (\w+) = (.+);$/gm,
-)) {
-  constants.set(
-    key,
-    value.startsWith('"')
-      ? JSON.parse(value)
-      : String(Number(value.replaceAll("_", ""))),
-  );
-}
+[...read("src/shared.ts").matchAll(/^export const (\w+) = (.+);$/gm)].forEach(
+  ([, key = "", value = ""]) => {
+    constants.set(
+      key,
+      value.startsWith('"')
+        ? /** @type {string} */ (JSON.parse(value))
+        : String(Number(value.replaceAll("_", ""))),
+    );
+  },
+);
 const mutationsSource = read("src/component/mutations.ts");
 /** @type {{ code: string, message: string }[]} */
 const errors = [];
-for (const m of mutationsSource.matchAll(
-  /new ConvexError\(\{\s*code: "([A-Z_]+)",\s*message: (?:"([^"\\]*)"|`([^`\\]*)`),?\s*\}\)/g,
-)) {
-  const message =
-    m[2] ??
-    m[3].replace(/\$\{(\w+)\}/g, (raw, key) => {
-      if (constants.has(key)) return constants.get(key);
-      fail(
-        `src/component/mutations.ts: cannot resolve \${${key}} in a ConvexError message; use a constant exported from src/shared.ts`,
-      );
-      return raw;
-    });
-  errors.push({ code: m[1], message });
+/** @param {string} raw `${NAME}` in a message template @param {string} key NAME @returns {string} */
+function resolveConstant(raw, key) {
+  const value = constants.get(key);
+  if (value !== undefined) return value;
+  fail(
+    `src/component/mutations.ts: cannot resolve \${${key}} in a ConvexError message; use a constant exported from src/shared.ts`,
+  );
+  return raw;
 }
+[
+  ...mutationsSource.matchAll(
+    /new ConvexError\(\{\s*code: "([A-Z_]+)",\s*message: (?:"([^"\\]*)"|`([^`\\]*)`),?\s*\}\)/g,
+  ),
+].forEach(([, code = "", plain, template = ""]) => {
+  const message =
+    plain ??
+    template.replaceAll(/\$\{(\w+)\}/g, (raw, /** @type {string} */ key) =>
+      resolveConstant(raw, key),
+    );
+  errors.push({ code, message });
+});
 const thrown = (mutationsSource.match(/new ConvexError\(/g) ?? []).length;
 if (errors.length !== thrown)
   fail(
@@ -491,15 +540,15 @@ if (errors.length !== thrown)
   );
 const errorTable = section(readme, "Errors and fixes");
 const apiErrors = section(api, "Error codes");
-for (const code of codes) {
+codes.forEach((code) => {
   if (!errorTable.includes(`\`${code}\``))
     fail(
       `README "## Errors and fixes" lacks \`${code}\`; add a row with its message, cause and fix`,
     );
   if (!apiErrors.includes(`\`${code}\``))
     fail(`docs/API.md "## Error codes" lacks \`${code}\`; add a row for it`);
-}
-for (const { code, message } of errors) {
+});
+errors.forEach(({ code, message }) => {
   if (!hasRow(errorTable, code, message))
     fail(
       `README "## Errors and fixes" has no row with \`${code}\` and its exact message \`${message}\` (from src/component/mutations.ts); copy the message verbatim`,
@@ -508,25 +557,25 @@ for (const { code, message } of errors) {
     fail(
       `docs/API.md "## Error codes" has no row with \`${code}\` and its exact message \`${message}\` (from src/component/mutations.ts); copy the message verbatim`,
     );
-}
+});
 
 // TypeScript examples compile against the built package. The package is
 // linked into node_modules, so imports resolve through its real `exports` map.
 const work = join("node_modules", ".cache", "check-docs");
-rmSync(work, { recursive: true, force: true });
+rmSync(work, { force: true, recursive: true });
 mkdirSync(join(work, "node_modules", "@vllnt"), { recursive: true });
 symlinkSync(process.cwd(), join(work, "node_modules", PACKAGE), "dir");
-for (const dep of EXAMPLE_DEPS) {
+EXAMPLE_DEPS.forEach((dep) => {
   symlinkSync(
     realpathSync(join("node_modules", dep)),
     join(work, "node_modules", dep),
     "dir",
   );
-}
-for (const [path, { body }] of examples) {
+});
+examples.forEach(({ body }, path) => {
   mkdirSync(dirname(join(work, path)), { recursive: true });
   writeFileSync(join(work, path), `${body}\n`);
-}
+});
 const modules = [...examples.keys()]
   .filter(
     (p) =>
@@ -541,8 +590,10 @@ writeFileSync(
     'import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";',
     'import { anyApi, componentsGeneric } from "convex/server";',
     `import type { ComponentApi } from "${PACKAGE}/_generated/component";`,
-    ...modules.map((m, i) => `import type * as m${i} from "../${m}.js";`),
-    `type Modules = { ${modules.map((m, i) => `"${m}": typeof m${i}`).join("; ")} };`,
+    ...modules.map(
+      (m, index) => `import type * as m${index} from "../${m}.js";`,
+    ),
+    `type Modules = { ${modules.map((m, index) => `"${m}": typeof m${index}`).join("; ")} };`,
     'export const api = anyApi as unknown as FilterApi<ApiFromModules<Modules>, FunctionReference<any, "public">>;',
     'export const internal = anyApi as unknown as FilterApi<ApiFromModules<Modules>, FunctionReference<any, "internal">>;',
     'export const components = componentsGeneric() as unknown as { idempotency: ComponentApi<"idempotency"> };',
@@ -569,16 +620,16 @@ writeFileSync(
   join(work, "tsconfig.json"),
   JSON.stringify({
     compilerOptions: {
-      strict: true,
       exactOptionalPropertyTypes: true,
-      noEmit: true,
-      target: "ES2022",
+      jsx: "preserve",
       lib: ["ES2022", "DOM"],
       module: "ESNext",
       moduleResolution: "Bundler",
-      jsx: "preserve",
-      types: ["vite/client"],
+      noEmit: true,
       skipLibCheck: true,
+      strict: true,
+      target: "ES2022",
+      types: ["vite/client"],
     },
     include: ["convex/**/*.ts", "convex/**/*.tsx"],
   }),
@@ -590,10 +641,12 @@ try {
     { encoding: "utf8", stdio: "pipe" },
   );
 } catch (error) {
+  const { stdout } = /** @type {{ stdout?: string }} */ (error);
   // Point each error at the doc line it came from.
-  const output = String(error.stdout).replace(
+  const output = String(stdout).replaceAll(
     /^(?:\S*check-docs\/)?(convex\/[\w./-]+\.tsx?)\((\d+),(\d+)\)/gm,
-    (raw, path, line, column) => {
+    (/** @type {string} */ raw, /** @type {string[]} */ ...groups) => {
+      const [path = "", line = "", column = ""] = groups;
       const example = examples.get(path);
       return example
         ? `${example.doc}:${example.line + Number(line)}:${column} (${path})`
@@ -606,10 +659,13 @@ try {
 }
 
 if (problems.length > 0) {
-  for (const problem of problems) console.error(`FAIL ${problem}`);
-  process.exit(1);
+  problems.forEach((problem) => {
+    console.error(`FAIL ${problem}`);
+  });
+  process.exitCode = 1;
+} else {
+  rmSync(work, { force: true, recursive: true });
+  console.info(
+    `OK    docs: ${SECTIONS.length} sections, ${exported.size} exports, ${codes.size} error codes, ${errors.length} error messages, ${examples.size} examples compile`,
+  );
 }
-rmSync(work, { recursive: true, force: true });
-console.log(
-  `OK    docs: ${SECTIONS.length} sections, ${exported.size} exports, ${codes.size} error codes, ${errors.length} error messages, ${examples.size} examples compile`,
-);

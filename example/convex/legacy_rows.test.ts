@@ -1,5 +1,6 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+
 import { api } from "../../src/component/_generated/api";
 import schema from "../../src/component/schema";
 
@@ -10,17 +11,17 @@ describe("idempotency — rows stored before claim fencing", () => {
     const t = convexTest(schema, modules);
     await t.run(async (ctx) => {
       await ctx.db.insert("keys", {
+        expiresAt: Date.now() + 60_000,
         key: "legacy_row",
         scope: "default",
         status: "inflight",
-        expiresAt: Date.now() + 60_000,
       });
     });
     expect(
       await t.mutation(api.mutations.complete, {
+        doneTtlMs: 1000,
         key: "legacy_row",
         scope: "default",
-        doneTtlMs: 1_000,
         upsertOnMissing: false,
       }),
     ).toEqual({ recorded: true });
@@ -33,43 +34,43 @@ describe("idempotency — rows stored before claim fencing", () => {
     const t = convexTest(schema, modules);
     const id = await t.run((ctx) =>
       ctx.db.insert("keys", {
+        expiresAt: Date.now() - 1,
         key: "legacy_expired",
         scope: "default",
         status: "inflight",
-        expiresAt: Date.now() - 1,
       }),
     );
     const claim = await t.mutation(api.mutations.begin, {
+      inflightTtlMs: 60_000,
       key: "legacy_expired",
       scope: "default",
-      inflightTtlMs: 60_000,
     });
     if (claim.state !== "fresh") throw new Error("expected fresh");
     const row = await t.run((ctx) => ctx.db.get(id));
     expect(row).toMatchObject({
-      status: "inflight",
-      claimId: claim.claimId,
       claimGeneration: 2,
+      claimId: claim.claimId,
+      status: "inflight",
     });
 
-    // the old worker never had a claim token: after the re-mint it is superseded
+    // the old worker never had a claim token: the re-mint supersedes it
     expect(
       await t.mutation(api.mutations.complete, {
+        doneTtlMs: 1000,
         key: "legacy_expired",
-        scope: "default",
         result: "stale",
-        doneTtlMs: 1_000,
+        scope: "default",
         upsertOnMissing: true,
       }),
-    ).toStrictEqual({ recorded: false, reason: "superseded" });
+    ).toStrictEqual({ reason: "superseded", recorded: false });
     // the new claim holder still completes
     expect(
       await t.mutation(api.mutations.complete, {
-        key: "legacy_expired",
-        scope: "default",
-        result: "fresh",
         claimId: claim.claimId,
-        doneTtlMs: 1_000,
+        doneTtlMs: 1000,
+        key: "legacy_expired",
+        result: "fresh",
+        scope: "default",
         upsertOnMissing: false,
       }),
     ).toStrictEqual({ recorded: true });
@@ -78,6 +79,6 @@ describe("idempotency — rows stored before claim fencing", () => {
         key: "legacy_expired",
         scope: "default",
       }),
-    ).toMatchObject({ status: "done", result: "fresh" });
+    ).toMatchObject({ result: "fresh", status: "done" });
   });
 });

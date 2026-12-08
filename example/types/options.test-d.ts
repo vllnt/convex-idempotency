@@ -1,9 +1,10 @@
 import type { GenericMutationCtx } from "convex/server";
 import { expectTypeOf, test } from "vitest";
-import { Idempotency } from "../../src/client/index";
+
 import type { IdempotencyOptions } from "../../src/client/index";
-import { components } from "./_generated/api";
-import type { DataModel } from "./_generated/dataModel";
+import { Idempotency } from "../../src/client/index";
+import { components } from "../convex/_generated/api";
+import type { DataModel } from "../convex/_generated/dataModel";
 
 /**
  * Type-level regression tests: hosts forward optional Convex args
@@ -19,35 +20,36 @@ declare const mutationCtx: GenericMutationCtx<DataModel>;
 const idem = new Idempotency<{ id: string }>(components.idempotency);
 
 test("constructor options accept explicit undefined", () => {
-  expectTypeOf<{
-    defaultScope: string | undefined;
-    defaultInflightTtlMs: number | undefined;
-    defaultDoneTtlMs: number | undefined;
-    upsertOnMissing: boolean | undefined;
-    resultValidator: undefined;
-  }>().toExtend<IdempotencyOptions<{ id: string }>>();
+  const options = {
+    defaultDoneTtlMs: maybeNumber,
+    defaultInflightTtlMs: maybeNumber,
+    defaultScope: maybeString,
+    resultValidator: undefined,
+    upsertOnMissing: maybeBoolean,
+  };
+  expectTypeOf(options).toExtend<IdempotencyOptions<{ id: string }>>();
 });
 
 test("begin options accept explicit undefined", () => {
   expectTypeOf(idem.begin).toBeCallableWith(mutationCtx, "k", {
-    scope: maybeString,
     inflightTtlMs: maybeNumber,
+    scope: maybeString,
   });
 });
 
 test("complete options accept explicit undefined", () => {
   expectTypeOf(idem.complete).toBeCallableWith(mutationCtx, "k", undefined, {
-    scope: maybeString,
     claimId: maybeString,
     doneTtlMs: maybeNumber,
+    scope: maybeString,
     upsertOnMissing: maybeBoolean,
   });
 });
 
 test("purge options accept explicit undefined", () => {
   expectTypeOf(idem.purge).toBeCallableWith(mutationCtx, {
-    before: maybeNumber,
     batch: maybeNumber,
+    before: maybeNumber,
   });
 });
 

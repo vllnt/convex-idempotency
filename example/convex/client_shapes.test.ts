@@ -1,7 +1,9 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+
 import { Idempotency } from "../../src/client/index";
 import { register } from "../../src/test";
+
 import { components } from "./_generated/api";
 import schema from "./schema";
 
@@ -17,7 +19,7 @@ function setup() {
   return t;
 }
 
-const idem = new Idempotency<number | boolean | string | null>(
+const idem = new Idempotency<boolean | null | number | string>(
   components.idempotency,
 );
 
@@ -54,10 +56,11 @@ describe("client return shapes", () => {
         if (claim.state !== "fresh") throw new Error("expected fresh");
         await idem.complete(ctx, key, value, { claimId: claim.claimId });
         expect(await idem.begin(ctx, key)).toStrictEqual({
-          state: "done",
           result: value,
+          state: "done",
         });
-        expect((await idem.get(ctx, key))?.result).toBe(value);
+        const stored = await idem.get(ctx, key);
+        expect(stored?.result).toBe(value);
       }
     });
   });
